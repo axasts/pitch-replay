@@ -93,7 +93,12 @@ class _Warp:
         H, _ = cv2.findHomography(src, dst, 0)
         if H is None or not np.isfinite(H).all():
             raise CalibrationError("degenerate landmark basis")
-        self.H = H / H[2, 2]
+        H = H / H[2, 2]
+        # H and -H are the same mapping; choose the sign that puts the clicked
+        # points in front of the camera, so "denominator > 0" means ground.
+        if np.median(np.column_stack((src, np.ones(len(src)))) @ H[2]) < 0:
+            H = -H
+        self.H = H
         base = project(self.H, src)
         self.scale = float(np.std(src)) or 1.0
         self.offset = src.mean(axis=0)
@@ -129,6 +134,27 @@ class FixedCameraModel:
 
     def source_to_pitch(self, pts):
         return self.image_to_pitch(pts)
+
+    def boxes_to_rectified(self, dets):
+        """Move source-frame detection boxes into rectified pixels.
+
+        Detection runs on the original frames, where people stand upright;
+        rectification shears tall objects. Each box keeps its size and is
+        moved so its ground point (feet; centre for the ball) lands on the
+        rectified pixel of the same pitch position.
+        """
+        out = dets.copy()
+        if out.empty:
+            return out
+        ball = out.cls.eq("ball").to_numpy()
+        cx = ((out.x1 + out.x2) / 2).to_numpy(float)
+        gy = np.where(ball, (out.y1 + out.y2) / 2, out.y2).astype(float)
+        pitch = self.image_to_pitch(np.column_stack((cx, gy)))
+        q = project(np.linalg.inv(self.H), pitch)
+        dx, dy = q[:, 0] - cx, q[:, 1] - gy
+        out[["x1", "x2"]] = out[["x1", "x2"]].add(dx, axis=0)
+        out[["y1", "y2"]] = out[["y1", "y2"]].add(dy, axis=0)
+        return out.loc[np.isfinite(q).all(axis=1)].reset_index(drop=True)
 
 
 def _correspondences(c: FixedCameraCalibration, warp=None):
@@ -258,6 +284,9 @@ class RectifiedReader:
 
     def read(self, frame: int) -> np.ndarray:
         return self.model.rectify(self._reader.read(frame))
+
+    def read_source(self, frame: int) -> np.ndarray:
+        return self._reader.read(frame)
 
     def __iter__(self):
         for frame in range(self.info.n_frames):

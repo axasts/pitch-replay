@@ -42,13 +42,18 @@ Re-running the command on an existing file resumes editing it.
 The fit is a homography plus a thin-plate-spline residual, from pixels to
 pitch metres and back. Every frame is then **rectified**: remapped to the
 closest single-homography view of the pitch, the same size as the source.
-Detection, tracking, kit colours and annotations all run on rectified frames
-and the pipeline uses one exact homography for every frame, so nothing
-downstream changes. The calibration is copied into the output folder as
+Rectification shears tall objects, so detection runs on the original frames,
+where people stand upright, and each box is moved so its ground point (feet,
+or centre for the ball) lands on the rectified pixel of the same pitch
+position. Tracking, kit colours and annotations run in rectified pixels and
+the pipeline uses one exact homography for every frame, so nothing
+downstream changes. A fixed camera never cuts, so the whole window is one
+usable segment (letterbox bars would otherwise fail the grass-share test). The calibration is copied into the output folder as
 `fixed_camera.json`; side-by-side export uses it to show rectified footage
 under the extracted boxes.
 
-`--tile-size` runs the detector on overlapping tiles (25% overlap) instead
+`--tile-size` runs the detector on overlapping tiles (25% overlap) of the
+picture, skipping black letterbox bars, instead
 of shrinking the whole wide frame to the model resolution, so distant
 players stay large enough to detect. Boxes cut by an inner tile edge are
 dropped in favour of the neighbouring tile's full view, and duplicates are

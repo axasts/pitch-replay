@@ -180,7 +180,7 @@ def test_tiled_detector_merges_overlaps():
             return pd.DataFrame(rows, columns=DET_COLUMNS)
 
     detector.base = TileBase(tile_windows(image_w, image_h, 800, 0.25))
-    out = detector.detect([(7, np.zeros((image_h, image_w, 3), np.uint8))])
+    out = detector.detect([(7, np.full((image_h, image_w, 3), 90, np.uint8))])
     assert len(out) == 1
     assert out.frame.tolist() == [7]
     assert np.allclose(out[["x1", "y1", "x2", "y2"]].to_numpy()[0], player)
@@ -220,3 +220,41 @@ def test_calibrate_fixed_ui_smoke(tmp_path, monkeypatch):
             return np.zeros((360, 640, 3), np.uint8)
 
     run_calibrate_fixed(Reader(), tmp_path / "fixed.json", max_frames=2)
+
+
+def test_tiled_detector_skips_letterbox_bars():
+    seen = []
+
+    class Base:
+        def detect(self, frames):
+            for k, tile in frames:
+                seen.append(tile.shape[:2])
+                assert tile.min() > 0
+            return pd.DataFrame(columns=DET_COLUMNS)
+
+    image = np.zeros((1080, 1920, 3), np.uint8)
+    image[340:740] = 90
+    TiledDetector(Base(), tile=480).detect([(0, image)])
+    assert seen and all(h <= 400 for h, _ in seen)
+
+
+def test_boxes_move_to_rectified_ground_point():
+    model = fit_fixed_camera(synthetic_calibration())
+    pitch = np.array([[10.0, 20.0], [-30.0, -15.0]])
+    feet = to_image(pitch)
+    dets = pd.DataFrame(
+        [
+            (0, feet[0, 0] - 5, feet[0, 1] - 30, feet[0, 0] + 5, feet[0, 1], 0.9, "person"),
+            (0, feet[1, 0] - 2, feet[1, 1] - 2, feet[1, 0] + 2, feet[1, 1] + 2, 0.5, "ball"),
+        ],
+        columns=DET_COLUMNS,
+    )
+    moved = model.boxes_to_rectified(dets)
+    ground = np.column_stack(
+        (
+            (moved.x1 + moved.x2) / 2,
+            np.where(moved.cls.eq("ball"), (moved.y1 + moved.y2) / 2, moved.y2),
+        )
+    )
+    assert np.allclose(project(model.H, ground), pitch, atol=0.5)
+    assert np.allclose(moved.x2 - moved.x1, dets.x2 - dets.x1)

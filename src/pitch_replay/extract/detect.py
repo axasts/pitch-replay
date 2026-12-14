@@ -190,6 +190,16 @@ def _nms(df: pd.DataFrame, iou: float) -> pd.DataFrame:
     return df.iloc[keep]
 
 
+def _content_box(image, threshold: int = 12):
+    """Bounding box (x, y, w, h) of pixels brighter than near-black bars."""
+    bright = image.max(axis=2) > threshold if image.ndim == 3 else image > threshold
+    rows = np.flatnonzero(bright.mean(axis=1) > 0.02)
+    cols = np.flatnonzero(bright.mean(axis=0) > 0.02)
+    if not len(rows) or not len(cols):
+        return 0, 0, 0, 0
+    return int(cols[0]), int(rows[0]), int(cols[-1] - cols[0] + 1), int(rows[-1] - rows[0] + 1)
+
+
 class TiledDetector:
     """Run a detector on overlapping tiles so distant small players are larger.
 
@@ -206,10 +216,15 @@ class TiledDetector:
     def detect(self, frames):
         parts = []
         for f, image in frames:
-            h, w = image.shape[:2]
+            # Letterboxed panoramas: tile only the picture, not the black bars.
+            ox, oy, w, h = _content_box(image)
+            if w == 0 or h == 0:
+                continue
+            content = image[oy : oy + h, ox : ox + w]
             windows = tile_windows(w, h, self.tile, self.overlap)
             found = self.base.detect(
-                (k, image[y : y + th, x : x + tw]) for k, (x, y, tw, th) in enumerate(windows)
+                (k, content[y : y + th, x : x + tw])
+                for k, (x, y, tw, th) in enumerate(windows)
             )
             rows = []
             for k, (x, y, tw, th) in enumerate(windows):
@@ -224,8 +239,8 @@ class TiledDetector:
                     | ((d.y2 >= th - edge) & (y + th < h))
                 )
                 d = d.loc[~cut]
-                d[["x1", "x2"]] += x
-                d[["y1", "y2"]] += y
+                d[["x1", "x2"]] += x + ox
+                d[["y1", "y2"]] += y + oy
                 rows.append(d)
             if not rows:
                 continue

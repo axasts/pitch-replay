@@ -177,27 +177,44 @@ def run_extract(
                 else _settings(config.fixed_camera.calibration)
             ),
         }
-        shots = stage("segments", lambda: find_segments(reader))
+        shots = stage(
+            "segments",
+            # A fixed camera never cuts away; letterbox bars would also fool
+            # the grass-share test for wide shots.
+            lambda: [Segment(0, n - 1, True)]
+            if config.fixed_camera is not None and n > 0
+            else find_segments(reader),
+        )
         detector = (
             config.detector
             if config.detector is not None
             else RFDetrDetector(device=config.device)
         )
         detect_key = _key(
-            source, detector, shots, Path(__file__).with_name("detect.py").read_text()
+            source,
+            detector,
+            shots,
+            Path(__file__).with_name("detect.py").read_text(),
+            Path(__file__).with_name("fixed_camera.py").read_text(),
         )
         det_path = cache / f"detections-{detect_key}.parquet"
 
         def detections():
             if det_path.exists():
                 return pd.read_parquet(det_path)
+            fixed = config.fixed_camera
+            # A fixed camera is detected on source frames, where people are
+            # upright, and the boxes are moved into rectified pixels.
+            read = reader.read_source if fixed is not None else reader.read
             frames = (
-                (f, reader.read(f))
+                (f, read(f))
                 for s in shots
                 if s.usable
                 for f in range(s.start_frame, s.end_frame + 1)
             )
             result = detector.detect(frames)
+            if fixed is not None:
+                result = fixed.boxes_to_rectified(result)
             _atomic_parquet(result, det_path)
             return result
 
