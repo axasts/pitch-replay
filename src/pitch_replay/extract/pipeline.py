@@ -24,6 +24,7 @@ from .calibration import (
 )
 from .homography import CalibrationError, project, visible_polygon
 from .teams import track_colours, assign_roles
+from .role_examples import RoleExamples, assign_roles_by_examples
 from .cleanup import stitch_tracks, clean_tracks
 from .ball import select_ball
 from .fixed_camera import FixedCameraModel, RectifiedReader, save_fixed_calibration
@@ -40,6 +41,8 @@ class ExtractConfig:
     home_attacks: str | None = None
     # Fixed (e.g. panoramic) camera: frames are rectified before any stage.
     fixed_camera: "FixedCameraModel | None" = None
+    # Hand-labelled kit colours per role; replaces automatic kit clustering.
+    role_examples: "RoleExamples | None" = None
 
 
 def _settings(value):
@@ -365,6 +368,7 @@ def run_extract(
             tracks,
             Path(__file__).with_name("teams.py").read_text(),
             "source-frame colours" if fixed is not None else None,
+            config.role_examples is not None,
         )
         colour_path = cache / f"colours-{colour_key}.parquet"
 
@@ -376,6 +380,7 @@ def run_extract(
                 sampled = track_colours(
                     fixed.boxes_to_source(tracks.assign(cls=tracks.get("cls", "person"))),
                     reader.source_frames(),
+                    saturated=0.3 if config.role_examples is not None else None,
                 )
             else:
                 sampled = track_colours(tracks, reader)
@@ -393,6 +398,14 @@ def run_extract(
                 right_on="track_id",
                 suffixes=("", "_image"),
             )
+            if config.role_examples is not None:
+                return assign_roles_by_examples(
+                    colour[["track_id", "L", "a", "b"]],
+                    pos,
+                    config.role_examples,
+                    length,
+                    width,
+                )
             return assign_roles(colour[["track_id", "L", "a", "b"]], pos, length, width)
 
         roles, colours = stage("roles", teams)

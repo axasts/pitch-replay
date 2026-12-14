@@ -83,6 +83,10 @@ def _parser():
         action="store_true",
         help="rank likely pitch sizes for an existing calibration, then exit",
     )
+    label = sub.add_parser("label-roles", help="click example kit colours per role")
+    label.add_argument("video", type=Path)
+    label.add_argument("-o", type=Path, required=True)
+    label.add_argument("--at", type=float, default=0.0, help="frame time in seconds")
     for command in ("calibrate", "extract"):
         p = sub.add_parser(command)
         p.add_argument("video", type=Path)
@@ -96,6 +100,7 @@ def _parser():
             group.add_argument("--calibration", type=Path)
             group.add_argument("--pitch-weights", type=Path)
             group.add_argument("--fixed-camera", type=Path)
+            p.add_argument("--roles", type=Path, help="kit colours from label-roles")
             p.add_argument(
                 "--tile-size",
                 type=int,
@@ -125,6 +130,12 @@ def _extract_command(args):
     from .extract.video import VideoReader
 
     # Read the video first so an invalid source has one clear diagnostic.
+    if args.command == "label-roles":
+        from .extract.label_roles_ui import run_label_roles
+
+        with VideoReader(args.video) as reader:
+            run_label_roles(reader, args.o, args.at)
+        return
     if args.command == "calibrate-fixed":
         from .extract.calibrate_fixed_ui import run_calibrate_fixed
 
@@ -199,6 +210,10 @@ def _extract_command(args):
         home_attacks=args.home_attacks,
         fixed_camera=fixed_model,
     )
+    if args.roles:
+        from .extract.role_examples import load_role_examples
+
+        cfg.role_examples = load_role_examples(args.roles)
 
     def progress(stage, i, n):
         print(f"{stage}: {i}/{n}", flush=True)
@@ -236,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
                 import_open_data(args.provider, args.match_id, args.start, args.end),
                 args.o,
             )
-        elif args.command in ("calibrate", "extract", "calibrate-fixed"):
+        elif args.command in ("calibrate", "extract", "calibrate-fixed", "label-roles"):
             _extract_command(args)
         else:
             dimensions = (

@@ -10,8 +10,18 @@ from .video import VideoReader
 
 
 def track_colours(
-    tracks: pd.DataFrame, reader: VideoReader, samples_per_track: int = 12
+    tracks: pd.DataFrame,
+    reader: VideoReader,
+    samples_per_track: int = 12,
+    saturated: float | None = None,
 ) -> pd.DataFrame:
+    """Median torso colour per track in CIELAB.
+
+    ``saturated`` (a fraction, e.g. 0.3) keeps only the most colourful
+    non-grass pixels of each crop: on small, blurry distant players the kit
+    is the most saturated thing in the box, while skin, shorts and blended
+    grass edges pull a plain median towards brown.
+    """
     requests = {}
     for tid, g in tracks.groupby("track_id"):
         for i in np.unique(
@@ -37,9 +47,21 @@ def track_colours(
                 continue
             keep = grass_mask(crop) == 0
             if keep.sum() < 2:
-                continue
+                # Fluorescent keeper kits share the grass hue range.
+                keep = np.ones(crop.shape[:2], bool)
             lab = cv2.cvtColor(crop.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
-            samples[tid].append(np.median(lab[keep], axis=0))
+            pixels = lab[keep]
+            if saturated is not None:
+                # Grass that slips through the HSV mask (shadow, blur) is
+                # still green in CIELAB; fluorescent keeper kits are far
+                # yellower (b > 50) and survive.
+                pixels = pixels[~((pixels[:, 1] < -5) & (pixels[:, 2] > 5) & (pixels[:, 2] < 50))]
+                if len(pixels) == 0:
+                    continue
+            if saturated is not None and len(pixels) >= 4:
+                chroma = np.hypot(pixels[:, 1], pixels[:, 2])
+                pixels = pixels[chroma >= np.quantile(chroma, 1 - saturated)]
+            samples[tid].append(np.median(pixels, axis=0))
     return pd.DataFrame(
         [(t, *np.median(s, axis=0)) for t, s in samples.items() if s],
         columns=["track_id", "L", "a", "b"],

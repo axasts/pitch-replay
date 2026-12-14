@@ -117,17 +117,19 @@ def render_video(
             fixed = (
                 clip._folder / "fixed_camera.json" if clip._folder is not None else None
             )
-            if fixed is not None and fixed.exists():
-                # Extracted boxes live in rectified pixels; show the same view.
+            if fixed is not None and fixed.exists() and not boxes.empty:
+                # Extracted boxes live in rectified pixels; show the original,
+                # undeformed footage and move the boxes back onto it.
                 from .extract.fixed_camera import (
-                    RectifiedReader,
                     fit_fixed_camera,
                     load_fixed_calibration,
                 )
 
-                reader = RectifiedReader(
-                    reader, fit_fixed_camera(load_fixed_calibration(fixed))
-                )
+                model = fit_fixed_camera(load_fixed_calibration(fixed))
+                cls = np.where(boxes.track_id.eq(0), "ball", "person")
+                boxes = model.boxes_to_source(boxes.assign(cls=cls)).drop(columns="cls")
+                by_frame.clear()
+                by_frame.update({int(f): g for f, g in boxes.groupby("frame")})
             if (
                 not np.isclose(reader.info.fps, clip.meta.fps, rtol=0.001)
                 or reader.info.n_frames < stop
