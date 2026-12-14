@@ -148,3 +148,110 @@ class FakeDetector:
         if self.drop_ball_every:
             df = df.loc[~(df.cls.eq("ball") & df.frame.mod(self.drop_ball_every).eq(0))]
         return df.reindex(columns=DET_COLUMNS).reset_index(drop=True)
+
+
+def tile_windows(width: int, height: int, tile: int, overlap: float = 0.25):
+    """Overlapping square-ish windows covering the image; one window if it fits."""
+    if tile <= 0 or not 0 <= overlap < 1:
+        raise ValueError("tile must be positive and overlap in [0, 1)")
+
+    def starts(size):
+        if size <= tile:
+            return [0]
+        stride = max(1, int(tile * (1 - overlap)))
+        s = list(range(0, size - tile, stride))
+        return s + [size - tile]
+
+    tw, th = min(tile, width), min(tile, height)
+    return [(x, y, tw, th) for y in starts(height) for x in starts(width)]
+
+
+def _nms(df: pd.DataFrame, iou: float) -> pd.DataFrame:
+    if df.empty:
+        return df
+    df = df.sort_values("confidence", ascending=False)
+    b = df[["x1", "y1", "x2", "y2"]].to_numpy(float)
+    area = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
+    keep, alive = [], np.ones(len(b), bool)
+    for i in range(len(b)):
+        if not alive[i]:
+            continue
+        keep.append(i)
+        xx1, yy1 = np.maximum(b[i, 0], b[:, 0]), np.maximum(b[i, 1], b[:, 1])
+        xx2, yy2 = np.minimum(b[i, 2], b[:, 2]), np.minimum(b[i, 3], b[:, 3])
+        inter = np.clip(xx2 - xx1, 0, None) * np.clip(yy2 - yy1, 0, None)
+        # Intersection over the smaller box also merges a partial edge box
+        # into the full box of the same person from a neighbouring tile.
+        overlap = np.maximum(
+            inter / (area[i] + area - inter + 1e-9),
+            inter / (np.minimum(area[i], area) + 1e-9),
+        )
+        alive &= overlap < iou
+    return df.iloc[keep]
+
+
+def _content_box(image, threshold: int = 12):
+    """Bounding box (x, y, w, h) of pixels brighter than near-black bars."""
+    bright = image.max(axis=2) > threshold if image.ndim == 3 else image > threshold
+    rows = np.flatnonzero(bright.mean(axis=1) > 0.02)
+    cols = np.flatnonzero(bright.mean(axis=0) > 0.02)
+    if not len(rows) or not len(cols):
+        return 0, 0, 0, 0
+    return int(cols[0]), int(rows[0]), int(cols[-1] - cols[0] + 1), int(rows[-1] - rows[0] + 1)
+
+
+class TiledDetector:
+    """Run a detector on overlapping tiles so distant small players are larger.
+
+    Wide panoramic frames are otherwise shrunk to the model resolution, which
+    makes far-side players a few pixels tall. Boxes cut by an interior tile
+    edge are dropped when a neighbouring tile sees that area fully, then
+    duplicates from overlaps are merged per class.
+    """
+
+    def __init__(self, base, tile: int = 960, overlap: float = 0.25, iou: float = 0.5):
+        tile_windows(tile, tile, tile, overlap)  # validate arguments
+        self.base, self.tile, self.overlap, self.iou = base, tile, overlap, iou
+
+    def detect(self, frames):
+        parts = []
+        for f, image in frames:
+            # Letterboxed panoramas: tile only the picture, not the black bars.
+            ox, oy, w, h = _content_box(image)
+            if w == 0 or h == 0:
+                continue
+            content = image[oy : oy + h, ox : ox + w]
+            windows = tile_windows(w, h, self.tile, self.overlap)
+            found = self.base.detect(
+                (k, content[y : y + th, x : x + tw])
+                for k, (x, y, tw, th) in enumerate(windows)
+            )
+            rows = []
+            for k, (x, y, tw, th) in enumerate(windows):
+                d = found.loc[found.frame.eq(k)].copy()
+                if d.empty:
+                    continue
+                edge = 2.0
+                cut = (
+                    ((d.x1 <= edge) & (x > 0))
+                    | ((d.y1 <= edge) & (y > 0))
+                    | ((d.x2 >= tw - edge) & (x + tw < w))
+                    | ((d.y2 >= th - edge) & (y + th < h))
+                )
+                d = d.loc[~cut]
+                d[["x1", "x2"]] += x + ox
+                d[["y1", "y2"]] += y + oy
+                rows.append(d)
+            if not rows:
+                continue
+            merged = pd.concat(rows, ignore_index=True)
+            merged["frame"] = f
+            parts.append(
+                pd.concat(
+                    [_nms(g, self.iou) for _, g in merged.groupby("cls")],
+                    ignore_index=True,
+                )
+            )
+        if not parts:
+            return pd.DataFrame(columns=DET_COLUMNS)
+        return pd.concat(parts, ignore_index=True).reindex(columns=DET_COLUMNS)

@@ -24,8 +24,10 @@ from .calibration import (
 )
 from .homography import CalibrationError, project, visible_polygon
 from .teams import track_colours, assign_roles
+from .role_examples import RoleExamples, assign_roles_by_examples
 from .cleanup import stitch_tracks, clean_tracks
 from .ball import select_ball
+from .fixed_camera import FixedCameraModel, RectifiedReader, save_fixed_calibration
 
 
 @dataclass
@@ -37,6 +39,10 @@ class ExtractConfig:
     mapper: PitchMapper | None = None
     cache_dir: Path | None = None
     home_attacks: str | None = None
+    # Fixed (e.g. panoramic) camera: frames are rectified before any stage.
+    fixed_camera: "FixedCameraModel | None" = None
+    # Hand-labelled kit colours per role; replaces automatic kit clustering.
+    role_examples: "RoleExamples | None" = None
 
 
 def _settings(value):
@@ -138,6 +144,8 @@ def run_extract(
     cache.mkdir(parents=True, exist_ok=True)
     timings = {}
     with VideoReader(video, config.start_s, config.end_s) as reader:
+        if config.fixed_camera is not None:
+            reader = RectifiedReader(reader, config.fixed_camera)
         n, fps = reader.info.n_frames, reader.info.fps
         mapper = config.mapper
         if isinstance(mapper, KeyframeFlowMapper):
@@ -166,30 +174,52 @@ def run_extract(
             "mtime_ns": stat.st_mtime_ns,
             "window": [reader.first, n],
             "fps": fps,
+            "fixed_camera": (
+                None
+                if config.fixed_camera is None
+                else _settings(config.fixed_camera.calibration)
+            ),
         }
-        shots = stage("segments", lambda: find_segments(reader))
+        shots = stage(
+            "segments",
+            # A fixed camera never cuts away; letterbox bars would also fool
+            # the grass-share test for wide shots.
+            lambda: [Segment(0, n - 1, True)]
+            if config.fixed_camera is not None and n > 0
+            else find_segments(reader),
+        )
         detector = (
             config.detector
             if config.detector is not None
             else RFDetrDetector(device=config.device)
         )
+        fixed = config.fixed_camera
+        # A fixed camera is detected on source frames, where people are
+        # upright; raw boxes are cached independently of the calibration, so
+        # recalibrating never re-runs the detector, and are then moved into
+        # rectified pixels.
         detect_key = _key(
-            source, detector, shots, Path(__file__).with_name("detect.py").read_text()
+            {**source, "fixed_camera": fixed is not None},
+            detector,
+            shots,
+            Path(__file__).with_name("detect.py").read_text(),
         )
         det_path = cache / f"detections-{detect_key}.parquet"
 
         def detections():
             if det_path.exists():
-                return pd.read_parquet(det_path)
+                result = pd.read_parquet(det_path)
+                return result if fixed is None else fixed.boxes_to_rectified(result)
+            read = reader.read_source if fixed is not None else reader.read
             frames = (
-                (f, reader.read(f))
+                (f, read(f))
                 for s in shots
                 if s.usable
                 for f in range(s.start_frame, s.end_frame + 1)
             )
             result = detector.detect(frames)
             _atomic_parquet(result, det_path)
-            return result
+            return result if fixed is None else fixed.boxes_to_rectified(result)
 
         dets = stage("detections", detections)
         tracks = stage("people tracks", lambda: track_people(dets, fps, shots))
@@ -334,14 +364,26 @@ def run_extract(
 
         pos = stage("projection", positions)
         colour_key = _key(
-            source, tracks, Path(__file__).with_name("teams.py").read_text()
+            source,
+            tracks,
+            Path(__file__).with_name("teams.py").read_text(),
+            "source-frame colours" if fixed is not None else None,
+            config.role_examples is not None,
         )
         colour_path = cache / f"colours-{colour_key}.parquet"
 
         def sample_colours():
             if colour_path.exists():
                 return pd.read_parquet(colour_path)
-            sampled = track_colours(tracks, reader)
+            if fixed is not None:
+                # Kit colours come from the upright people in source frames.
+                sampled = track_colours(
+                    fixed.boxes_to_source(tracks.assign(cls=tracks.get("cls", "person"))),
+                    reader.source_frames(),
+                    saturated=0.3 if config.role_examples is not None else None,
+                )
+            else:
+                sampled = track_colours(tracks, reader)
             _atomic_parquet(sampled, colour_path)
             return sampled
 
@@ -356,6 +398,24 @@ def run_extract(
                 right_on="track_id",
                 suffixes=("", "_image"),
             )
+            if config.role_examples is not None:
+                keeper_ends = None
+                if fixed is not None:
+                    # With a fixed camera a clicked keeper says which goal he guards.
+                    keepers = [
+                        e for e in config.role_examples.examples if e.role.endswith("_goalkeeper")
+                    ]
+                    if keepers:
+                        xs = fixed.source_to_pitch([e.pixel for e in keepers])[:, 0]
+                        keeper_ends = {e.role: float(x) for e, x in zip(keepers, xs)}
+                return assign_roles_by_examples(
+                    colour[["track_id", "L", "a", "b"]],
+                    pos,
+                    config.role_examples,
+                    length,
+                    width,
+                    keeper_ends=keeper_ends,
+                )
             return assign_roles(colour[["track_id", "L", "a", "b"]], pos, length, width)
 
         roles, colours = stage("roles", teams)
@@ -453,6 +513,11 @@ def run_extract(
             with tempfile.TemporaryDirectory(prefix=".assemble-", dir=out_dir) as temp:
                 staging = Path(temp)
                 write_artifacts(staging)
+                if config.fixed_camera is not None:
+                    # Boxes are in rectified pixels; renderers must rectify footage too.
+                    save_fixed_calibration(
+                        config.fixed_camera.calibration, staging / "fixed_camera.json"
+                    )
                 _publish_artifacts(staging, out_dir)
             clip._folder = out_dir.resolve()
 
@@ -520,7 +585,7 @@ def _publish_artifacts(staging, out_dir):
     Readers should wait for extraction to finish. Three-file replacement cannot
     be atomic against a concurrent reader or process kill on every platform.
     """
-    names = ("match.json", "frames.parquet", "boxes.parquet", "view.parquet")
+    names = ("match.json", "frames.parquet", "boxes.parquet", "view.parquet", "fixed_camera.json")
     backup = Path(tempfile.mkdtemp(prefix=".previous-extract-", dir=out_dir))
     existed = set()
     try:
@@ -572,7 +637,7 @@ def _recover_artifacts(out_dir):
             shutil.rmtree(backup)
             continue
         existed = set(state["existed"])
-        for name in ("match.json", "frames.parquet", "boxes.parquet", "view.parquet"):
+        for name in ("match.json", "frames.parquet", "boxes.parquet", "view.parquet", "fixed_camera.json"):
             if (backup / name).exists():
                 (backup / name).replace(Path(out_dir) / name)
             elif name not in existed:

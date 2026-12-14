@@ -66,6 +66,27 @@ def _parser():
             p.add_argument("--heatmap", choices=("home", "away"))
             p.add_argument("--no-hud", action="store_true")
 
+    fixed = sub.add_parser(
+        "calibrate-fixed", help="one-off calibration of a fixed (panoramic) camera"
+    )
+    fixed.add_argument("video", type=Path)
+    fixed.add_argument("-o", type=Path, required=True)
+    fixed.add_argument("--at", type=float, default=0.0, help="frame time in seconds")
+    fixed.add_argument(
+        "--pitch-length", type=float, help="metres; default 105, or the file's value"
+    )
+    fixed.add_argument(
+        "--pitch-width", type=float, help="metres; default 68, or the file's value"
+    )
+    fixed.add_argument(
+        "--estimate-size",
+        action="store_true",
+        help="rank likely pitch sizes for an existing calibration, then exit",
+    )
+    label = sub.add_parser("label-roles", help="click example kit colours per role")
+    label.add_argument("video", type=Path)
+    label.add_argument("-o", type=Path, required=True)
+    label.add_argument("--at", type=float, default=0.0, help="frame time in seconds")
     for command in ("calibrate", "extract"):
         p = sub.add_parser(command)
         p.add_argument("video", type=Path)
@@ -78,6 +99,14 @@ def _parser():
             group = p.add_mutually_exclusive_group(required=True)
             group.add_argument("--calibration", type=Path)
             group.add_argument("--pitch-weights", type=Path)
+            group.add_argument("--fixed-camera", type=Path)
+            p.add_argument("--roles", type=Path, help="kit colours from label-roles")
+            p.add_argument(
+                "--tile-size",
+                type=int,
+                default=0,
+                help="detect on overlapping tiles of this many pixels (0: whole frame)",
+            )
             p.add_argument(
                 "--detector", choices=["rfdetr", "ultralytics"], default="rfdetr"
             )
@@ -101,6 +130,33 @@ def _extract_command(args):
     from .extract.video import VideoReader
 
     # Read the video first so an invalid source has one clear diagnostic.
+    if args.command == "label-roles":
+        from .extract.label_roles_ui import run_label_roles
+
+        with VideoReader(args.video) as reader:
+            run_label_roles(reader, args.o, args.at)
+        return
+    if args.command == "calibrate-fixed":
+        from .extract.calibrate_fixed_ui import run_calibrate_fixed
+
+        with VideoReader(args.video) as reader:
+            if args.estimate_size:
+                from .extract.calibrate_fixed_ui import median_background
+                from .extract.fixed_camera import (
+                    estimate_pitch_size,
+                    load_fixed_calibration,
+                )
+
+                ranked = estimate_pitch_size(
+                    load_fixed_calibration(args.o), median_background(reader)
+                )
+                for error, length, width in ranked[:5]:
+                    print(f"{length:g} x {width:g} m: landmark error {error:.2f} m")
+                return
+            run_calibrate_fixed(
+                reader, args.o, args.pitch_length, args.pitch_width, args.at
+            )
+        return
     with VideoReader(args.video, args.start, args.end) as reader:
         if args.command == "calibrate":
             from .extract.calibrate_ui import _run_calibrate
@@ -113,11 +169,20 @@ def _extract_command(args):
     from .extract.detect import RFDetrDetector, UltralyticsDetector
     from .extract.pipeline import run_extract, ExtractConfig
 
-    mapper = (
-        KeyframeFlowMapper(load_calibration(args.calibration))
-        if args.calibration
-        else KeypointModelMapper(args.pitch_weights, args.device)
-    )
+    fixed_model = None
+    if args.fixed_camera:
+        from .extract.fixed_camera import (
+            FixedCameraMapper,
+            fit_fixed_camera,
+            load_fixed_calibration,
+        )
+
+        fixed_model = fit_fixed_camera(load_fixed_calibration(args.fixed_camera))
+        mapper = FixedCameraMapper(fixed_model)
+    elif args.calibration:
+        mapper = KeyframeFlowMapper(load_calibration(args.calibration))
+    else:
+        mapper = KeypointModelMapper(args.pitch_weights, args.device)
     if isinstance(mapper, KeyframeFlowMapper) and not __import__("math").isclose(
         mapper.calibration.fps, fps, rel_tol=0.001
     ):
@@ -132,6 +197,10 @@ def _extract_command(args):
         detector = RFDetrDetector(
             args.model_size, args.resolution, args.device, weights=args.detector_weights
         )
+    if args.tile_size:
+        from .extract.detect import TiledDetector
+
+        detector = TiledDetector(detector, tile=args.tile_size)
     cfg = ExtractConfig(
         args.start,
         args.end,
@@ -139,7 +208,12 @@ def _extract_command(args):
         detector,
         mapper,
         home_attacks=args.home_attacks,
+        fixed_camera=fixed_model,
     )
+    if args.roles:
+        from .extract.role_examples import load_role_examples
+
+        cfg.role_examples = load_role_examples(args.roles)
 
     def progress(stage, i, n):
         print(f"{stage}: {i}/{n}", flush=True)
@@ -177,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
                 import_open_data(args.provider, args.match_id, args.start, args.end),
                 args.o,
             )
-        elif args.command in ("calibrate", "extract"):
+        elif args.command in ("calibrate", "extract", "calibrate-fixed", "label-roles"):
             _extract_command(args)
         else:
             dimensions = (

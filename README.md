@@ -200,6 +200,14 @@ error; four-point fits and one-sided propagation report unknown error.
 Unusable segments distinguish camera-away shots from missing pitch mapping. [Extension examples](docs/extending.md)
 cover detectors, pitch mappers, stats and renderer layers.
 
+## Fixed panoramic camera
+
+A single fixed panoramic camera can be calibrated once and reused for every
+match: `calibrate-fixed` fits a smooth warp that follows lens/stitching
+curvature, `extract --fixed-camera` rectifies frames before detection, and
+`--tile-size` detects small distant players on overlapping tiles. See
+[the fixed-camera guide](docs/fixed-camera.md).
+
 ## Licence and troubleshooting
 
 The project is MIT. Neither the default nor extract install imports a GPL/AGPL
