@@ -72,8 +72,17 @@ def _parser():
     fixed.add_argument("video", type=Path)
     fixed.add_argument("-o", type=Path, required=True)
     fixed.add_argument("--at", type=float, default=0.0, help="frame time in seconds")
-    fixed.add_argument("--pitch-length", type=float, default=105.0)
-    fixed.add_argument("--pitch-width", type=float, default=68.0)
+    fixed.add_argument(
+        "--pitch-length", type=float, help="metres; default 105, or the file's value"
+    )
+    fixed.add_argument(
+        "--pitch-width", type=float, help="metres; default 68, or the file's value"
+    )
+    fixed.add_argument(
+        "--estimate-size",
+        action="store_true",
+        help="rank likely pitch sizes for an existing calibration, then exit",
+    )
     for command in ("calibrate", "extract"):
         p = sub.add_parser(command)
         p.add_argument("video", type=Path)
@@ -120,6 +129,19 @@ def _extract_command(args):
         from .extract.calibrate_fixed_ui import run_calibrate_fixed
 
         with VideoReader(args.video) as reader:
+            if args.estimate_size:
+                from .extract.calibrate_fixed_ui import median_background
+                from .extract.fixed_camera import (
+                    estimate_pitch_size,
+                    load_fixed_calibration,
+                )
+
+                ranked = estimate_pitch_size(
+                    load_fixed_calibration(args.o), median_background(reader)
+                )
+                for error, length, width in ranked[:5]:
+                    print(f"{length:g} x {width:g} m: landmark error {error:.2f} m")
+                return
             run_calibrate_fixed(
                 reader, args.o, args.pitch_length, args.pitch_width, args.at
             )

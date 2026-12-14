@@ -190,21 +190,23 @@ def run_extract(
             if config.detector is not None
             else RFDetrDetector(device=config.device)
         )
+        fixed = config.fixed_camera
+        # A fixed camera is detected on source frames, where people are
+        # upright; raw boxes are cached independently of the calibration, so
+        # recalibrating never re-runs the detector, and are then moved into
+        # rectified pixels.
         detect_key = _key(
-            source,
+            {**source, "fixed_camera": fixed is not None},
             detector,
             shots,
             Path(__file__).with_name("detect.py").read_text(),
-            Path(__file__).with_name("fixed_camera.py").read_text(),
         )
         det_path = cache / f"detections-{detect_key}.parquet"
 
         def detections():
             if det_path.exists():
-                return pd.read_parquet(det_path)
-            fixed = config.fixed_camera
-            # A fixed camera is detected on source frames, where people are
-            # upright, and the boxes are moved into rectified pixels.
+                result = pd.read_parquet(det_path)
+                return result if fixed is None else fixed.boxes_to_rectified(result)
             read = reader.read_source if fixed is not None else reader.read
             frames = (
                 (f, read(f))
@@ -213,10 +215,8 @@ def run_extract(
                 for f in range(s.start_frame, s.end_frame + 1)
             )
             result = detector.detect(frames)
-            if fixed is not None:
-                result = fixed.boxes_to_rectified(result)
             _atomic_parquet(result, det_path)
-            return result
+            return result if fixed is None else fixed.boxes_to_rectified(result)
 
         dets = stage("detections", detections)
         tracks = stage("people tracks", lambda: track_people(dets, fps, shots))

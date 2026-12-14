@@ -25,28 +25,83 @@ from .homography import CalibrationError, project
 from .pitch_model import landmarks
 
 FORMAT_VERSION = 1
-# Named straight lines that extra points can be clicked on. Value: (axis, coordinate fn).
+# Named straight markings that extra points can lie on.
 LINE_NAMES = (
     "touchline_far",
     "touchline_near",
     "goal_line_left",
     "goal_line_right",
     "halfway_line",
+    "left_penalty_area_front",
+    "left_penalty_area_far",
+    "left_penalty_area_near",
+    "right_penalty_area_front",
+    "right_penalty_area_far",
+    "right_penalty_area_near",
+    "left_goal_area_front",
+    "left_goal_area_far",
+    "left_goal_area_near",
+    "right_goal_area_front",
+    "right_goal_area_far",
+    "right_goal_area_near",
+    "centre_circle",
 )
+CIRCLE_RADIUS = 9.15
+
+
+def line_segment(name: str, length: float, width: float) -> tuple[int, float, float, float]:
+    """(axis, value, lo, hi): points have ``pitch[axis] == value`` and the
+    other coordinate within [lo, hi]."""
+    l, w = length / 2, width / 2
+    table = {
+        "touchline_far": (1, -w, -l, l),
+        "touchline_near": (1, w, -l, l),
+        "goal_line_left": (0, -l, -w, w),
+        "goal_line_right": (0, l, -w, w),
+        "halfway_line": (0, 0.0, -w, w),
+    }
+    for side, sign in (("left", -1), ("right", 1)):
+        for area, depth, half in (("penalty_area", 16.5, 20.16), ("goal_area", 5.5, 9.16)):
+            goal, front = sign * l, sign * (l - depth)
+            lo, hi = sorted((goal, front))
+            table[f"{side}_{area}_front"] = (0, front, -half, half)
+            table[f"{side}_{area}_far"] = (1, -half, lo, hi)
+            table[f"{side}_{area}_near"] = (1, half, lo, hi)
+    if name not in table:
+        raise ValueError(f"unknown line {name!r}; expected one of {LINE_NAMES}")
+    return table[name]
 
 
 def line_constraint(name: str, length: float, width: float) -> tuple[int, float]:
     """Return (axis, value): points on the line have ``pitch[axis] == value``."""
-    table = {
-        "touchline_far": (1, -width / 2),
-        "touchline_near": (1, width / 2),
-        "goal_line_left": (0, -length / 2),
-        "goal_line_right": (0, length / 2),
-        "halfway_line": (0, 0.0),
-    }
-    if name not in table:
-        raise ValueError(f"unknown line {name!r}; expected one of {LINE_NAMES}")
-    return table[name]
+    return line_segment(name, length, width)[:2]
+
+
+def snap_to_marking(name: str, point, length: float, width: float) -> np.ndarray:
+    """Closest point of the named marking (as an infinite line, or the circle)."""
+    p = np.array(point, float)
+    if name == "centre_circle":
+        r = np.linalg.norm(p)
+        return p * (CIRCLE_RADIUS / r) if r > 1e-9 else np.array([CIRCLE_RADIUS, 0.0])
+    axis, value = line_constraint(name, length, width)
+    p[axis] = value
+    return p
+
+
+def marking_samples(name: str, length: float, width: float, spacing: float):
+    """Pitch points along a marking and unit tangents, ``spacing`` metres apart."""
+    if name == "centre_circle":
+        n = max(8, int(2 * np.pi * CIRCLE_RADIUS / spacing))
+        a = np.linspace(0, 2 * np.pi, n, endpoint=False)
+        pts = CIRCLE_RADIUS * np.column_stack((np.cos(a), np.sin(a)))
+        return pts, np.column_stack((-np.sin(a), np.cos(a)))
+    axis, value, lo, hi = line_segment(name, length, width)
+    ts = np.arange(lo + 0.5, hi - 0.5 + 1e-9, spacing)
+    pts = np.zeros((len(ts), 2))
+    pts[:, axis], pts[:, 1 - axis] = value, ts
+    tangent = np.zeros_like(pts)
+    tangent[:, 1 - axis] = 1.0
+    return pts, tangent
 
 
 @dataclass
@@ -57,7 +112,7 @@ class FixedCameraCalibration:
     pitch_width: float = 68.0
     points: dict[str, tuple[float, float]] = field(default_factory=dict)
     line_points: list[tuple[str, float, float]] = field(default_factory=list)
-    smoothing: float = 0.0
+    smoothing: float = 1e-3
     video: str | None = None
     frame: int = 0
 
@@ -81,7 +136,7 @@ def load_fixed_calibration(path: Path) -> FixedCameraCalibration:
     if unknown:
         raise ValueError(f"unknown landmarks: {sorted(unknown)}")
     for name, *_ in c.line_points:
-        line_constraint(name, c.pitch_length, c.pitch_width)
+        snap_to_marking(name.removeprefix("auto:"), (1.0, 1.0), c.pitch_length, c.pitch_width)
     return c
 
 
@@ -167,9 +222,9 @@ def _correspondences(c: FixedCameraCalibration, warp=None):
     pitch = [list(p) for p in unique]
     if warp is not None:
         for name, x, y in c.line_points:
-            axis, value = line_constraint(name, c.pitch_length, c.pitch_width)
-            estimate = warp([(x, y)])[0]
-            estimate[axis] = value
+            estimate = snap_to_marking(
+                name.removeprefix("auto:"), warp([(x, y)])[0], c.pitch_length, c.pitch_width
+            )
             # A point clicked on top of another adds nothing and makes the
             # spline system singular.
             if min(np.hypot(px - x, py - y) for px, py in img) < 1.0:
@@ -310,3 +365,161 @@ class FixedCameraMapper:
                 for f in range(s.start_frame, s.end_frame + 1):
                     result[f] = FrameMapping(self.model.H.copy(), self.model.error_m, True, sid)
         return result
+
+
+def white_line_mask(image: np.ndarray) -> np.ndarray:
+    """Float 0..1 response of thin bright, unsaturated markings."""
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    v = hsv[..., 2].astype(np.float32)
+    s = hsv[..., 1].astype(np.float32)
+    # Top-hat keeps structures thinner than the kernel: painted lines, not sky.
+    tophat = cv2.morphologyEx(v, cv2.MORPH_TOPHAT, np.ones((9, 9), np.uint8))
+    response = np.clip(tophat / 60.0, 0, 1) * np.clip((110 - s) / 60.0, 0, 1)
+    return cv2.GaussianBlur(response, (3, 3), 0)
+
+
+def _cross_validated(c, manual, found, max_residual_m):
+    """Keep found line points that a fit *without them* puts on their line.
+
+    Two folds: each half is checked against a fit to the other half, so a
+    point snapped to the wrong marking (or a player) cannot vouch for itself.
+    """
+    kept, errors = [], []
+    for k in (0, 1):
+        train = [p for i, p in enumerate(found) if i % 2 != k]
+        test = [p for i, p in enumerate(found) if i % 2 == k]
+        warp, _, _ = _fit_warp(
+            FixedCameraCalibration(**{**asdict(c), "line_points": manual + train})
+        )
+        for item in test:
+            q = warp([item[1:]])[0]
+            e = float(np.linalg.norm(q - snap_to_marking(item[0][5:], q, c.pitch_length, c.pitch_width)))
+            if e <= max_residual_m:
+                kept.append(item)
+                errors.append(e)
+    return kept, errors
+
+
+def prune_landmarks(
+    c: FixedCameraCalibration, max_error_m: float = 1.5, min_landmarks: int = 8
+) -> tuple[FixedCameraCalibration, list[str]]:
+    """Drop clicked landmarks that disagree with everything else.
+
+    Repeatedly removes the landmark with the largest leave-one-out error
+    while it exceeds ``max_error_m``. Useful after line refinement, when the
+    painted lines outvote a careless click.
+    """
+    table = landmarks(c.pitch_length, c.pitch_width)
+    current, dropped = c, []
+    while len(current.points) > min_landmarks:
+        worst, worst_e = None, max_error_m
+        for name in current.points:
+            reduced = FixedCameraCalibration(
+                **{
+                    **asdict(current),
+                    "points": {n: q for n, q in current.points.items() if n != name},
+                }
+            )
+            try:
+                warp, _, _ = _fit_warp(reduced)
+            except (CalibrationError, np.linalg.LinAlgError, ValueError):
+                continue
+            e = float(np.linalg.norm(warp([current.points[name]])[0] - table[name]))
+            if e > worst_e:
+                worst, worst_e = name, e
+        if worst is None:
+            break
+        dropped.append(worst)
+        current = FixedCameraCalibration(
+            **{
+                **asdict(current),
+                "points": {n: q for n, q in current.points.items() if n != worst},
+            }
+        )
+    return current, dropped
+
+
+def refine_with_lines(
+    c: FixedCameraCalibration,
+    image: np.ndarray,
+    rounds: int = 3,
+    search_px: float = 14.0,
+    spacing_m: float = 2.0,
+    min_response: float = 0.35,
+    max_residual_m: float = 0.6,
+) -> tuple[FixedCameraCalibration, float]:
+    """Add line points snapped to painted markings near the current fit.
+
+    Each round projects every marking, searches along the image normal for
+    the strongest white response, refits, and drops points the new fit
+    cannot place on their line. Clicked landmarks are kept as they are.
+    Returns the refined calibration and the RMS line residual in metres.
+    """
+    if image.shape[:2] != (c.image_height, c.image_width):
+        raise CalibrationError("image size does not match the calibration")
+    mask = white_line_mask(image)
+    h, w = mask.shape
+    manual = [p for p in c.line_points if not p[0].startswith("auto:")]
+    current = FixedCameraCalibration(**{**asdict(c), "line_points": list(manual)})
+    residual = float("nan")
+    for r in range(rounds):
+        warp, _, _ = _fit_warp(current)
+        inverse = _Warp(*_correspondences(current, warp)[::-1], current.smoothing)
+        radius = search_px * (0.6**r)
+        found = []
+        for name in LINE_NAMES:
+            pitch, tangent_m = marking_samples(name, c.pitch_length, c.pitch_width, spacing_m)
+            px = inverse(pitch)
+            tangent = inverse(pitch + 0.25 * tangent_m) - inverse(pitch - 0.25 * tangent_m)
+            normal = np.column_stack((-tangent[:, 1], tangent[:, 0]))
+            normal /= np.linalg.norm(normal, axis=1, keepdims=True) + 1e-9
+            offsets = np.linspace(-radius, radius, int(2 * radius) * 2 + 1)
+            for p, n in zip(px, normal):
+                samples = p[None] + offsets[:, None] * n[None]
+                xi, yi = samples[:, 0].round().astype(int), samples[:, 1].round().astype(int)
+                ok = (xi >= 0) & (xi < w) & (yi >= 0) & (yi < h)
+                if ok.sum() < len(offsets) * 0.8:
+                    continue
+                values = np.zeros(len(offsets))
+                values[ok] = mask[yi[ok], xi[ok]]
+                k = int(np.argmax(values))
+                if values[k] < min_response or k in (0, len(offsets) - 1):
+                    continue
+                # Sub-pixel peak from the weighted neighbourhood.
+                lo_k, hi_k = max(0, k - 2), min(len(offsets), k + 3)
+                weights = values[lo_k:hi_k]
+                offset = float((offsets[lo_k:hi_k] * weights).sum() / weights.sum())
+                q = p + offset * n
+                found.append((f"auto:{name}", float(q[0]), float(q[1])))
+        kept, errors = _cross_validated(current, manual, found, max_residual_m)
+        current = FixedCameraCalibration(**{**asdict(c), "line_points": manual + kept})
+        residual = float(np.sqrt(np.mean(np.square(errors)))) if errors else float("nan")
+    return current, residual
+
+
+def estimate_pitch_size(
+    c: FixedCameraCalibration,
+    image: np.ndarray,
+    lengths=(95.0, 100.0, 105.0, 110.0),
+    widths=(56.0, 60.0, 64.0, 68.0),
+) -> list[tuple[float, float, float]]:
+    """Rank candidate pitch sizes by leave-one-out landmark error.
+
+    Penalty/goal areas and the centre circle have fixed regulation sizes,
+    so a wrong overall length or width makes them disagree with the corners,
+    halfway line and touchlines. Returns ``(error_m, length, width)`` sorted
+    best first. A rough estimate: prefer measured dimensions when known.
+    """
+    ranked = []
+    for length in lengths:
+        for width in widths:
+            trial = FixedCameraCalibration(
+                **{**asdict(c), "pitch_length": float(length), "pitch_width": float(width)}
+            )
+            trial.line_points = [p for p in trial.line_points if not p[0].startswith("auto:")]
+            try:
+                refined, _ = refine_with_lines(trial, image, rounds=2)
+                ranked.append((leave_one_out_error(refined), float(length), float(width)))
+            except (CalibrationError, np.linalg.LinAlgError, ValueError):
+                continue
+    return sorted(r for r in ranked if np.isfinite(r[0]))

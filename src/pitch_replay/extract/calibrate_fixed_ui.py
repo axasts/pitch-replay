@@ -16,6 +16,7 @@ from .fixed_camera import (
     fit_fixed_camera,
     line_constraint,
     load_fixed_calibration,
+    refine_with_lines,
     save_fixed_calibration,
 )
 from .homography import CalibrationError
@@ -82,7 +83,9 @@ class FixedCalibrationSession:
         if not self.history:
             return
         entry = self.history.pop()
-        if entry[0] == "line":
+        if entry[0] == "lines":
+            self.calibration.line_points = entry[1]
+        elif entry[0] == "line":
             self.calibration.line_points.pop()
         else:
             _, name, previous = entry
@@ -91,6 +94,19 @@ class FixedCalibrationSession:
             else:
                 self.calibration.points[name] = previous
         self.refit()
+
+    def auto_refine(self, background) -> None:
+        """Snap automatic points onto the painted lines of a player-free image."""
+        try:
+            refined, residual = refine_with_lines(self.calibration, background)
+        except (CalibrationError, np.linalg.LinAlgError, ValueError) as exc:
+            self.message = f"auto-fit failed: {exc}"
+            return
+        self.history.append(("lines", list(self.calibration.line_points)))
+        self.calibration.line_points = refined.line_points
+        self.refit()
+        auto = sum(p[0].startswith("auto:") for p in refined.line_points)
+        self.message += f"; {auto} line points fitted ({residual:.2f} m)"
 
     def refit(self) -> None:
         try:
@@ -118,11 +134,18 @@ class FixedCalibrationSession:
         return out
 
 
+def median_background(reader, samples: int = 15):
+    """Per-pixel median of frames spread over the video: players vanish."""
+    n = reader.info.n_frames
+    frames = [reader.read(int(f)) for f in np.linspace(0, n - 1, min(samples, n))]
+    return np.median(np.stack(frames), axis=0).astype(np.uint8)
+
+
 def run_calibrate_fixed(
     reader,
     out: Path,
-    pitch_length: float = 105.0,
-    pitch_width: float = 68.0,
+    pitch_length: float | None = None,
+    pitch_width: float | None = None,
     at_s: float = 0.0,
     max_frames: int | None = None,
 ) -> None:
@@ -139,9 +162,18 @@ def run_calibrate_fixed(
             info.height,
         ):
             raise ValueError("existing calibration is for a different video size")
+        # Clicks are pixels, so exact dimensions can be supplied later.
+        if pitch_length is not None:
+            calibration.pitch_length = float(pitch_length)
+        if pitch_width is not None:
+            calibration.pitch_width = float(pitch_width)
     else:
         calibration = FixedCameraCalibration(
-            info.width, info.height, pitch_length, pitch_width, video=str(info.path)
+            info.width,
+            info.height,
+            105.0 if pitch_length is None else float(pitch_length),
+            68.0 if pitch_width is None else float(pitch_width),
+            video=str(info.path),
         )
     frame = min(info.n_frames - 1, max(0, round(at_s * info.fps)))
     session = FixedCalibrationSession(calibration)
@@ -156,6 +188,7 @@ def run_calibrate_fixed(
         clock = pygame.time.Clock()
         view = ImageViewport((info.width, info.height), (10, 60, 1340, 640))
         surface, shown, drawn, running = None, None, 0, True
+        background = None
         while running and (max_frames is None or drawn < max_frames):
             sw, sh = screen.get_size()
             view.rect = (10, 60, sw - 20, sh - 200)
@@ -182,6 +215,10 @@ def run_calibrate_fixed(
                             running = False
                     elif event.key == pygame.K_TAB:
                         session.cycle(-1 if shift else 1)
+                    elif event.key == pygame.K_r:
+                        if background is None:
+                            background = median_background(reader)
+                        session.auto_refine(background)
                     elif event.key == pygame.K_l:
                         session.toggle_mode()
                     elif event.key == pygame.K_BACKSPACE:
@@ -233,7 +270,7 @@ def run_calibrate_fixed(
                 f"{mode}: click  {session.target}",
                 f"{len(calibration.points)} landmarks, {len(calibration.line_points)} line points — "
                 + session.message,
-                "Tab/Shift+Tab next/prev target   L landmarks/lines   Backspace undo   "
+                "Tab/Shift+Tab next/prev target   L landmarks/lines   R auto-fit to painted lines   Backspace undo   "
                 "Delete remove landmark   [ ] -/+5 s   wheel zoom, middle-drag pan   S save   Esc save+quit",
             ]
             for i, text in enumerate(texts):
@@ -246,7 +283,9 @@ def run_calibrate_fixed(
             for line in template_lines(c.pitch_length, c.pitch_width):
                 pts = [tuple(centre + np.asarray(p) * ds) for p in line]
                 pygame.draw.lines(screen, (90, 110, 120), False, pts, 1)
-            if session.line_mode:
+            if session.line_mode and session.target == "centre_circle":
+                pygame.draw.circle(screen, (255, 220, 0), centre, 9.15 * ds, 3)
+            elif session.line_mode:
                 axis, value = line_constraint(session.target, c.pitch_length, c.pitch_width)
                 ends = np.array([[-c.pitch_length / 2, -c.pitch_width / 2], [c.pitch_length / 2, c.pitch_width / 2]])
                 ends[:, axis] = value

@@ -258,3 +258,47 @@ def test_boxes_move_to_rectified_ground_point():
     )
     assert np.allclose(project(model.H, ground), pitch, atol=0.5)
     assert np.allclose(moved.x2 - moved.x1, dets.x2 - dets.x1)
+
+
+def _synthetic_pitch_image():
+    from pitch_replay.extract.calibrate_ui import template_lines
+
+    image = np.full((H_IMG, W, 3), (40, 120, 40), np.uint8)
+    for line in template_lines():
+        line = np.asarray(line, float)
+        dense = np.vstack(
+            [a + (b - a) * t for a, b in zip(line[:-1], line[1:]) for t in np.linspace(0, 1, 200)]
+        )
+        px = to_image(dense).round().astype(np.int32)
+        cv2.polylines(image, [px], False, (235, 235, 235), 3, cv2.LINE_AA)
+    return image
+
+
+def test_refine_with_lines_snaps_to_painted_markings():
+    from pitch_replay.extract.fixed_camera import refine_with_lines
+
+    rng = np.random.default_rng(3)
+    c = synthetic_calibration(lines=False)
+    # Rough clicks: a few pixels off, and only a dozen landmarks.
+    names = list(c.points)[::3]
+    c.points = {n: tuple(np.add(c.points[n], rng.normal(0, 3, 2))) for n in names}
+    rough = fit_fixed_camera(c)
+    refined_c, residual = refine_with_lines(c, _synthetic_pitch_image())
+    refined = fit_fixed_camera(refined_c)
+    assert sum(p[0].startswith("auto:") for p in refined_c.line_points) > 100
+    pitch = rng.uniform([-50, -32], [50, 32], (300, 2))
+    before = np.linalg.norm(rough.image_to_pitch(to_image(pitch)) - pitch, axis=1)
+    after = np.linalg.norm(refined.image_to_pitch(to_image(pitch)) - pitch, axis=1)
+    assert np.median(after) < np.median(before)
+    assert np.median(after) < 0.5
+    assert residual < 0.3
+
+
+def test_session_auto_refine_and_undo():
+    from pitch_replay.extract.calibrate_fixed_ui import FixedCalibrationSession
+
+    session = FixedCalibrationSession(synthetic_calibration(lines=False))
+    session.auto_refine(_synthetic_pitch_image())
+    assert any(p[0].startswith("auto:") for p in session.calibration.line_points)
+    session.undo()
+    assert session.calibration.line_points == []

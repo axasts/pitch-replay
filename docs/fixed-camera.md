@@ -15,7 +15,11 @@ uv run --no-editable --extra extract pitch-replay render build/home -o build/hom
 ```
 
 Use `--pitch-length` and `--pitch-width` on `calibrate-fixed` when the
-pitch is not 105 × 68 m. `--at` picks the frame shown (`[` / `]` move ±5 s,
+pitch is not 105 × 68 m. Clicks are stored in pixels, so the dimensions can
+be corrected later by re-running `calibrate-fixed` on the same file with the
+new values. If they are unknown, `calibrate-fixed VIDEO -o FILE --estimate-size`
+ranks likely sizes from how well the regulation-size areas and centre circle
+agree with the corners and touchlines (a rough estimate). `--at` picks the frame shown (`[` / `]` move ±5 s,
 useful when players hide a marking).
 
 ## Calibrating
@@ -29,7 +33,11 @@ useful when players hide a marking).
    goal lines and halfway line (`Tab` chooses which line). These only fix
    one coordinate each, but they let the fit follow the curvature between
    landmarks. Put several along the near touchline, where bending is worst.
-3. **Check.** After every click the projected pitch template (cyan) is
+3. **Auto-fit (`R`).** Snaps a few hundred extra points onto the painted
+   lines and the centre circle, using a median of frames across the video so
+   players disappear. Each point must be confirmed by a fit made without it.
+   Press `R` again after fixing a landmark.
+4. **Check.** After every click the projected pitch template (cyan) is
    redrawn. Save (`S`) when it lies on the painted lines everywhere. The
    status line shows the leave-one-out error: each named landmark predicted
    by a fit made without it.
