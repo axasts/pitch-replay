@@ -361,14 +361,24 @@ def run_extract(
 
         pos = stage("projection", positions)
         colour_key = _key(
-            source, tracks, Path(__file__).with_name("teams.py").read_text()
+            source,
+            tracks,
+            Path(__file__).with_name("teams.py").read_text(),
+            "source-frame colours" if fixed is not None else None,
         )
         colour_path = cache / f"colours-{colour_key}.parquet"
 
         def sample_colours():
             if colour_path.exists():
                 return pd.read_parquet(colour_path)
-            sampled = track_colours(tracks, reader)
+            if fixed is not None:
+                # Kit colours come from the upright people in source frames.
+                sampled = track_colours(
+                    fixed.boxes_to_source(tracks.assign(cls=tracks.get("cls", "person"))),
+                    reader.source_frames(),
+                )
+            else:
+                sampled = track_colours(tracks, reader)
             _atomic_parquet(sampled, colour_path)
             return sampled
 

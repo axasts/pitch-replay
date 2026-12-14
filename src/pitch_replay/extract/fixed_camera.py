@@ -198,18 +198,12 @@ class FixedCameraModel:
         moved so its ground point (feet; centre for the ball) lands on the
         rectified pixel of the same pitch position.
         """
-        out = dets.copy()
-        if out.empty:
-            return out
-        ball = out.cls.eq("ball").to_numpy()
-        cx = ((out.x1 + out.x2) / 2).to_numpy(float)
-        gy = np.where(ball, (out.y1 + out.y2) / 2, out.y2).astype(float)
-        pitch = self.image_to_pitch(np.column_stack((cx, gy)))
-        q = project(np.linalg.inv(self.H), pitch)
-        dx, dy = q[:, 0] - cx, q[:, 1] - gy
-        out[["x1", "x2"]] = out[["x1", "x2"]].add(dx, axis=0)
-        out[["y1", "y2"]] = out[["y1", "y2"]].add(dy, axis=0)
-        return out.loc[np.isfinite(q).all(axis=1)].reset_index(drop=True)
+        Hinv = np.linalg.inv(self.H)
+        return _shift_boxes(dets, self.image_to_pitch, lambda p: project(Hinv, p))
+
+    def boxes_to_source(self, boxes):
+        """Inverse of :meth:`boxes_to_rectified`, for sampling source pixels."""
+        return _shift_boxes(boxes, lambda q: project(self.H, q), self.pitch_to_image)
 
 
 def _correspondences(c: FixedCameraCalibration, warp=None):
@@ -323,6 +317,33 @@ def _upsample(grid: np.ndarray, step: int, w: int, h: int) -> np.ndarray:
     return (a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + c * (1 - fx) * fy + d * fx * fy).astype(np.float32)
 
 
+def _shift_boxes(dets, ground_from, ground_to):
+    out = dets.copy()
+    if out.empty:
+        return out
+    ball = out.cls.eq("ball").to_numpy()
+    cx = ((out.x1 + out.x2) / 2).to_numpy(float)
+    gy = np.where(ball, (out.y1 + out.y2) / 2, out.y2).astype(float)
+    q = ground_to(ground_from(np.column_stack((cx, gy))))
+    out[["x1", "x2"]] = out[["x1", "x2"]].add(q[:, 0] - cx, axis=0)
+    out[["y1", "y2"]] = out[["y1", "y2"]].add(q[:, 1] - gy, axis=0)
+    return out.loc[np.isfinite(q).all(axis=1)].reset_index(drop=True)
+
+
+class _SourceFrames:
+    """Iterate a RectifiedReader's original frames (for colour sampling)."""
+
+    def __init__(self, reader):
+        self._reader, self.info = reader, reader.info
+
+    def read(self, frame):
+        return self._reader.read_source(frame)
+
+    def __iter__(self):
+        for frame in range(self.info.n_frames):
+            yield frame, self.read(frame)
+
+
 class RectifiedReader:
     """VideoReader facade that serves rectified frames of the same size."""
 
@@ -342,6 +363,9 @@ class RectifiedReader:
 
     def read_source(self, frame: int) -> np.ndarray:
         return self._reader.read(frame)
+
+    def source_frames(self):
+        return _SourceFrames(self)
 
     def __iter__(self):
         for frame in range(self.info.n_frames):
