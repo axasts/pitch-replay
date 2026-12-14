@@ -260,6 +260,22 @@ def test_boxes_move_to_rectified_ground_point():
     assert np.allclose(moved.x2 - moved.x1, dets.x2 - dets.x1)
 
 
+def test_boxes_round_trip_to_the_same_source_pixels():
+    # Colours are sampled from source frames, so a box mapped to rectified
+    # pixels and back must land on the same player, not on nearby grass.
+    model = fit_fixed_camera(synthetic_calibration())
+    rng = np.random.default_rng(3)
+    pitch = rng.uniform([-50, -32], [50, 32], (40, 2))
+    feet = to_image(pitch)
+    dets = pd.DataFrame(
+        [(0, x - 4, y - 25, x + 4, y, 0.9, "person") for x, y in feet],
+        columns=DET_COLUMNS,
+    )
+    back = model.boxes_to_source(model.boxes_to_rectified(dets))
+    assert len(back) == len(dets)
+    assert np.abs(back[["x1", "y1", "x2", "y2"]].to_numpy() - dets[["x1", "y1", "x2", "y2"]].to_numpy()).max() < 0.5
+
+
 def _synthetic_pitch_image():
     from pitch_replay.extract.calibrate_ui import template_lines
 

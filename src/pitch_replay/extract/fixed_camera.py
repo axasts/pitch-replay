@@ -170,6 +170,47 @@ class _Warp:
         return project(self.H, pts) + self.rbf((pts - self.offset) / self.scale)
 
 
+class _InverseWarp:
+    """Pitch metres -> source pixels, the exact inverse of a forward warp.
+
+    A spline fitted the other way round only agrees with the forward warp at
+    the clicks; between them the two can disagree by tens of pixels, which
+    is more than a far player's height. Start from that spline and polish
+    with Newton steps on the forward warp so round trips land on the pixel.
+    """
+
+    def __init__(self, forward: _Warp, guess: _Warp, iterations: int = 6, eps: float = 0.5):
+        self.forward, self.guess = forward, guess
+        self.iterations, self.eps = iterations, eps
+
+    def __call__(self, pts):
+        target = np.asarray(pts, float).reshape(-1, 2)
+        q = self.guess(target)
+        e = self.eps
+        for _ in range(self.iterations):
+            ok = np.isfinite(q).all(axis=1)
+            if not ok.any():
+                break
+            f = self.forward(np.concatenate([q[ok], q[ok] + (e, 0), q[ok] + (0, e)]))
+            n = int(ok.sum())
+            f0, fx, fy = f[:n], f[n : 2 * n], f[2 * n :]
+            jx, jy = (fx - f0) / e, (fy - f0) / e
+            r = target[ok] - f0
+            det = jx[:, 0] * jy[:, 1] - jy[:, 0] * jx[:, 1]
+            safe = np.abs(det) > 1e-12
+            det = np.where(safe, det, 1.0)
+            step = np.column_stack(
+                ((jy[:, 1] * r[:, 0] - jy[:, 0] * r[:, 1]) / det,
+                 (jx[:, 0] * r[:, 1] - jx[:, 1] * r[:, 0]) / det)
+            )
+            # Cap steps so a poorly conditioned point cannot run away.
+            step = np.where(safe[:, None], np.clip(step, -200.0, 200.0), 0.0)
+            q[ok] = q[ok] + step
+            if np.abs(step).max(initial=0.0) < 0.01:
+                break
+        return q
+
+
 @dataclass
 class FixedCameraModel:
     """Fitted warp. ``H`` maps *rectified* pixels to pitch metres exactly."""
@@ -178,7 +219,7 @@ class FixedCameraModel:
     H: np.ndarray
     error_m: float
     image_to_pitch: _Warp
-    pitch_to_image: _Warp
+    pitch_to_image: "_InverseWarp"
     map_x: np.ndarray
     map_y: np.ndarray
 
@@ -264,7 +305,7 @@ def fit_fixed_camera(
     c: FixedCameraCalibration, grid_step: int = 8, margin_m: float = 15.0
 ) -> FixedCameraModel:
     warp, img, pitch = _fit_warp(c)
-    inverse = _Warp(pitch, img, c.smoothing)
+    inverse = _InverseWarp(warp, _Warp(pitch, img, c.smoothing))
     # The rectified view is the best single-homography camera through the clicks.
     H = warp.H
     w, h = c.image_width, c.image_height
