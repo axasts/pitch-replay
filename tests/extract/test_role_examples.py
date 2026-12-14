@@ -72,6 +72,30 @@ def test_headcount_cap_demotes_worst_matches():
     assert r.loc[12] == "unknown" and r.loc[13] == "unknown"
 
 
+def test_tracks_sampled_differently_from_clicks_still_match():
+    # Whole-track samples come out brighter and yellower than a clicked
+    # shirt pixel; the team reference follows its confident tracks.
+    pos, colours = _setup(11, 11)
+    shift = np.array([8, 12, 14])
+    home = colours.track_id <= 11
+    colours.loc[home, ["L", "a", "b"]] += shift
+    colours.loc[home & (colours.track_id > 7), ["L", "a", "b"]] += shift
+    roles, _ = assign_roles_by_examples(colours, pos, EXAMPLES)
+    r = roles.set_index("track_id").role
+    assert (r.iloc[:11] == "home").all() and (r.iloc[11:22] == "away").all()
+
+
+def test_keeper_found_at_the_goal_he_was_clicked_at():
+    washed = (85, -2, 14)  # a neon kit sampled as near-white
+    pos, colours = _setup(10, 10, extra=[(-50, washed), (40, YELLOW), (0, (80, 0, 0))])
+    roles, _ = assign_roles_by_examples(
+        colours, pos, EXAMPLES, keeper_ends={"home_goalkeeper": -48.0, "away_goalkeeper": 47.0}
+    )
+    r = roles.set_index("track_id").role
+    assert r.iloc[20] == "home" and r.iloc[21] == "away"
+    assert r.iloc[22] == "unknown"
+
+
 def test_save_load_and_sampling(tmp_path):
     save_role_examples(EXAMPLES, tmp_path / "roles.json")
     loaded = load_role_examples(tmp_path / "roles.json")

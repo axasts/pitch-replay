@@ -94,6 +94,15 @@ def sample_torso(image: np.ndarray, x: float, y: float, radius: int = 4) -> tupl
     return tuple(float(v) for v in np.median(pixels, axis=0))
 
 
+# Lightness swings with sun and shade across a panorama far more than hue
+# does, so it counts half in colour distances.
+LAB_WEIGHTS = np.array([0.5, 1.0, 1.0])
+
+
+def _distances(features: np.ndarray, refs: np.ndarray) -> np.ndarray:
+    return np.linalg.norm((features[:, None] - refs[None]) * LAB_WEIGHTS, axis=2)
+
+
 def assign_roles_by_examples(
     colours: pd.DataFrame,
     positions: pd.DataFrame,
@@ -101,14 +110,22 @@ def assign_roles_by_examples(
     pitch_length: float = 105.0,
     pitch_width: float = 68.0,
     caps: dict[str, int] | None = None,
+    keeper_ends: dict[str, float] | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     """Nearest labelled colour per track, with on-pitch and headcount limits.
 
     Tracks off the pitch (benches, spectators) are dropped as in
     ``assign_roles``. A track further than ``max_distance`` from every
-    example stays unknown. At any frame no role may have more simultaneous
-    tracks than its cap (11 per team, 1 referee by default); the worst
-    colour matches beyond the cap become unknown.
+    example stays unknown. A clicked pixel and a whole track are sampled
+    differently, so once tracks are matched each role's reference moves to
+    the median of its confident tracks. At any frame no role may have more
+    simultaneous tracks than its cap (11 per team, 1 referee by default);
+    the worst colour matches beyond the cap become unknown.
+
+    ``keeper_ends`` maps ``home_goalkeeper``/``away_goalkeeper`` to the
+    pitch x where that keeper was clicked. A keeper is a single small track
+    whose kit is often washed out, so when colour alone does not find one,
+    the deepest unclaimed track at that end, near the goal, becomes him.
     """
     caps = {"home": 11, "away": 11, "referee": 1, **(caps or {})}
     med = positions.groupby("track_id")[["x", "y"]].median()
@@ -131,24 +148,68 @@ def assign_roles_by_examples(
             "away_colour": DEFAULT_TEAM_COLOURS["away"],
         }
     features = c[["L", "a", "b"]].to_numpy(float)
-    d = np.linalg.norm(features[:, None] - refs[None], axis=2)
+    labels = np.array(labels, dtype=object)
+    for _ in range(2):
+        d = _distances(features, refs)
+        best = d.argmin(axis=1)
+        distance = d[np.arange(len(c)), best]
+        confident = distance <= examples.max_distance
+        # Add each role's typical track colour as an extra reference.
+        extra, extra_labels = [], []
+        for name in dict.fromkeys(e.role for e in examples.examples):
+            members = confident & (labels[best] == name)
+            if members.sum() >= 3:
+                extra.append(np.median(features[members], axis=0))
+                extra_labels.append(name)
+        if not extra:
+            break
+        base, base_labels = examples.colours()
+        refs = np.vstack([base, extra])
+        labels = np.array(list(base_labels) + extra_labels, dtype=object)
+    d = _distances(features, refs)
     best = d.argmin(axis=1)
     distance = d[np.arange(len(c)), best]
     role = np.array([ROLE_MAP[labels[i]] for i in best], dtype=object)
-    # Both keepers often wear similar kits: a keeper joins the team whose
-    # outfield players are, on average, on his side of the pitch.
     keeper = np.array([labels[i].endswith("_goalkeeper") for i in best])
-    if keeper.any():
+    track_ids = c.track_id.to_numpy()
+    if keeper.any() and not keeper_ends:
+        # Both keepers often wear similar kits: a keeper joins the team whose
+        # outfield players are, on average, on his side of the pitch.
         team_x = {
-            t: med.loc[c.track_id.to_numpy()[(role == t) & ~keeper], "x"].mean()
-            for t in ("home", "away")
+            t: med.loc[track_ids[(role == t) & ~keeper], "x"].mean() for t in ("home", "away")
         }
         if all(np.isfinite(v) for v in team_x.values()):
             for k in np.flatnonzero(keeper):
-                x = med.loc[c.track_id.iloc[k], "x"]
+                x = med.loc[track_ids[k], "x"]
                 role[k] = min(team_x, key=lambda t: abs(team_x[t] - x))
     role[distance > examples.max_distance] = "unknown"
-    assigned = pd.DataFrame({"track_id": c.track_id.to_numpy(), "role": role, "distance": distance})
+    if keeper_ends:
+        # Keepers by the end they guard: colour match there, else the
+        # deepest unclaimed track near that goal.
+        for name, end_x in keeper_ends.items():
+            team = ROLE_MAP[name]
+            side = np.sign(end_x) or 1.0
+            depth = med.loc[track_ids, "x"].to_numpy() * side
+            near_goal = np.abs(med.loc[track_ids, "y"].to_numpy()) < 20
+            # Keeper kits are often alike, so any keeper colour counts here.
+            pick = keeper & (distance <= 2 * examples.max_distance)
+            pick &= depth > 0
+            if pick.any():
+                k = np.flatnonzero(pick)[np.argmax(depth[pick])]
+            else:
+                outfield = (role != "unknown") & ~keeper
+                deepest = depth[outfield].max() if outfield.any() else -np.inf
+                candidates = (role == "unknown") & near_goal & (depth > deepest) & (depth > 0)
+                if not candidates.any():
+                    continue
+                k = np.flatnonzero(candidates)[np.argmax(depth[candidates])]
+            role[k] = team
+            keeper[k] = True
+            distance[k] = 0.0  # keepers never lose their place to the headcount cap
+        # With both keepers placed, other keeper-kit matches are not keepers.
+        if len(keeper_ends) == 2:
+            role[keeper & (distance > 0)] = "unknown"
+    assigned = pd.DataFrame({"track_id": track_ids, "role": role, "distance": distance})
     # Headcount limits: per frame, keep the best colour matches of each role.
     active = positions.loc[positions.track_id.isin(assigned.track_id), ["frame", "track_id"]]
     active = active.merge(assigned, on="track_id")

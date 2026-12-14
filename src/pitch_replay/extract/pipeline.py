@@ -399,12 +399,22 @@ def run_extract(
                 suffixes=("", "_image"),
             )
             if config.role_examples is not None:
+                keeper_ends = None
+                if fixed is not None:
+                    # With a fixed camera a clicked keeper says which goal he guards.
+                    keepers = [
+                        e for e in config.role_examples.examples if e.role.endswith("_goalkeeper")
+                    ]
+                    if keepers:
+                        xs = fixed.source_to_pitch([e.pixel for e in keepers])[:, 0]
+                        keeper_ends = {e.role: float(x) for e, x in zip(keepers, xs)}
                 return assign_roles_by_examples(
                     colour[["track_id", "L", "a", "b"]],
                     pos,
                     config.role_examples,
                     length,
                     width,
+                    keeper_ends=keeper_ends,
                 )
             return assign_roles(colour[["track_id", "L", "a", "b"]], pos, length, width)
 
