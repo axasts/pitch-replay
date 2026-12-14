@@ -320,3 +320,40 @@ def test_whole_track_bounds_use_uncensored_projection(setup, monkeypatch):
     cfg.mapper = Mapper()
     clip = run_extract(p, out, cfg)
     assert clip.frames.loc[clip.frames.role.ne("ball")].empty
+
+
+def test_pipeline_with_fixed_camera(tmp_path):
+    from pitch_replay.extract.fixed_camera import (
+        FixedCameraCalibration,
+        FixedCameraMapper,
+        fit_fixed_camera,
+    )
+    from pitch_replay.extract.homography import unproject
+    from pitch_replay.extract.pitch_model import LANDMARKS
+
+    truth = synthetic_clip(6.1, 10)
+    p = tmp_path / "fixed.mp4"
+    hs, b = make_broadcast(truth, p, pan=False)
+    points = {n: tuple(unproject(hs[0], [xy])[0]) for n, xy in LANDMARKS.items()}
+    model = fit_fixed_camera(FixedCameraCalibration(960, 540, points=points))
+    out = tmp_path / "out"
+    clip = run_extract(
+        p,
+        out,
+        ExtractConfig(
+            detector=FakeDetector(b), mapper=FixedCameraMapper(model), fixed_camera=model
+        ),
+    )
+    assert (out / "fixed_camera.json").exists()
+    assert sum(clip.usable(i) for i in range(61)) >= 0.9 * 61
+    errors = []
+    for f, g in truth.frames.loc[
+        truth.frames.observed & truth.frames.role.isin(["home", "away"])
+    ].groupby("frame"):
+        measured = clip.at(f).query("observed and role in ['home', 'away']")[["x", "y"]]
+        if len(measured):
+            d = np.linalg.norm(
+                g[["x", "y"]].to_numpy()[:, None] - measured.to_numpy()[None], axis=2
+            )
+            errors.extend(d.min(axis=1))
+    assert np.median(errors) < 0.5

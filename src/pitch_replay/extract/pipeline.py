@@ -26,6 +26,7 @@ from .homography import CalibrationError, project, visible_polygon
 from .teams import track_colours, assign_roles
 from .cleanup import stitch_tracks, clean_tracks
 from .ball import select_ball
+from .fixed_camera import FixedCameraModel, RectifiedReader, save_fixed_calibration
 
 
 @dataclass
@@ -37,6 +38,8 @@ class ExtractConfig:
     mapper: PitchMapper | None = None
     cache_dir: Path | None = None
     home_attacks: str | None = None
+    # Fixed (e.g. panoramic) camera: frames are rectified before any stage.
+    fixed_camera: "FixedCameraModel | None" = None
 
 
 def _settings(value):
@@ -138,6 +141,8 @@ def run_extract(
     cache.mkdir(parents=True, exist_ok=True)
     timings = {}
     with VideoReader(video, config.start_s, config.end_s) as reader:
+        if config.fixed_camera is not None:
+            reader = RectifiedReader(reader, config.fixed_camera)
         n, fps = reader.info.n_frames, reader.info.fps
         mapper = config.mapper
         if isinstance(mapper, KeyframeFlowMapper):
@@ -166,6 +171,11 @@ def run_extract(
             "mtime_ns": stat.st_mtime_ns,
             "window": [reader.first, n],
             "fps": fps,
+            "fixed_camera": (
+                None
+                if config.fixed_camera is None
+                else _settings(config.fixed_camera.calibration)
+            ),
         }
         shots = stage("segments", lambda: find_segments(reader))
         detector = (
@@ -453,6 +463,11 @@ def run_extract(
             with tempfile.TemporaryDirectory(prefix=".assemble-", dir=out_dir) as temp:
                 staging = Path(temp)
                 write_artifacts(staging)
+                if config.fixed_camera is not None:
+                    # Boxes are in rectified pixels; renderers must rectify footage too.
+                    save_fixed_calibration(
+                        config.fixed_camera.calibration, staging / "fixed_camera.json"
+                    )
                 _publish_artifacts(staging, out_dir)
             clip._folder = out_dir.resolve()
 
@@ -520,7 +535,7 @@ def _publish_artifacts(staging, out_dir):
     Readers should wait for extraction to finish. Three-file replacement cannot
     be atomic against a concurrent reader or process kill on every platform.
     """
-    names = ("match.json", "frames.parquet", "boxes.parquet", "view.parquet")
+    names = ("match.json", "frames.parquet", "boxes.parquet", "view.parquet", "fixed_camera.json")
     backup = Path(tempfile.mkdtemp(prefix=".previous-extract-", dir=out_dir))
     existed = set()
     try:
@@ -572,7 +587,7 @@ def _recover_artifacts(out_dir):
             shutil.rmtree(backup)
             continue
         existed = set(state["existed"])
-        for name in ("match.json", "frames.parquet", "boxes.parquet", "view.parquet"):
+        for name in ("match.json", "frames.parquet", "boxes.parquet", "view.parquet", "fixed_camera.json"):
             if (backup / name).exists():
                 (backup / name).replace(Path(out_dir) / name)
             elif name not in existed:
