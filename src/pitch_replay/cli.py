@@ -44,6 +44,12 @@ def _parser():
     importer.add_argument("--start", type=float, default=0.0)
     importer.add_argument("--end", type=float, default=60.0)
     importer.add_argument("-o", type=Path, required=True)
+    smart = sub.add_parser(
+        "smart-export", help="video that follows and zooms on the play, with the pitch view beside it"
+    )
+    smart.add_argument("folder", type=Path, help="an extracted folder")
+    smart.add_argument("-o", type=Path, required=True)
+    smart.add_argument("--video", type=Path, help="original match video (default: the one it was extracted from)")
     review = sub.add_parser(
         "review", help="validate who is who in our team, on this computer, while watching the match"
     )
@@ -132,6 +138,38 @@ def _parser():
     return parser
 
 
+def _smart_export_command(args):
+    import shutil
+    import subprocess
+    import tempfile
+    from .smartcam import write_smart_video
+
+    folder = args.folder
+    meta = json.loads((folder / "match.json").read_text())
+    video = args.video or (Path(meta["source_video"]) if meta.get("source_video") else None)
+    if video is None or not Path(video).exists():
+        raise SystemExit("No trobo el vídeo original: passa'l amb --video")
+    with tempfile.TemporaryDirectory(dir=args.o.parent if str(args.o.parent) else ".") as tmp:
+        cam, pitch = Path(tmp) / "cam.mp4", Path(tmp) / "pitch.mp4"
+        print("Càmera virtual…")
+        write_smart_video(folder, Path(video), cam)
+        print("Camp…")
+        clip = load_clip(folder)
+        render_video(clip, pitch, RenderOptions(width=1280, height=720, shape=True), 0.0, None)
+        ffmpeg = shutil.which("ffmpeg")
+        if ffmpeg is None:
+            import imageio_ffmpeg
+
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        subprocess.run(
+            [ffmpeg, "-y", "-loglevel", "error", "-i", str(cam), "-i", str(pitch),
+             "-filter_complex", "[0:v][1:v]hstack=inputs=2:shortest=1", "-c:v", "libx264",
+             "-crf", "22", "-preset", "medium", "-pix_fmt", "yuv420p", str(args.o)],
+            check=True,
+        )
+    print(f"Fet: {args.o}")
+
+
 def _review_command(args):
     from .review.build import build_review
     from .review.server import serve
@@ -150,7 +188,10 @@ def _review_command(args):
         data_path.parent.mkdir(parents=True, exist_ok=True)
         data_path.write_text(json.dumps(data), encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
-    serve(data_path, Path(video), folder / "review" / "answers.json", args.port, not args.no_browser)
+    serve(
+        data_path, Path(video), folder / "review" / "answers.json", args.port, not args.no_browser,
+        frames_path=folder / "frames.parquet",
+    )
 
 
 def _extract_command(args):
@@ -287,6 +328,8 @@ def main(argv: list[str] | None = None) -> int:
             _extract_command(args)
         elif args.command == "review":
             _review_command(args)
+        elif args.command == "smart-export":
+            _smart_export_command(args)
         else:
             dimensions = (
                 _size(args.size or ("3840x1080" if args.side_by_side else "1920x1080"))

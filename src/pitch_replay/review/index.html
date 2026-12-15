@@ -52,6 +52,13 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--org);outline-of
 label{font-size:14px;font-weight:600;display:block;margin-top:10px}
 input[type=text]{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:0 12px;border-radius:8px;border:2px solid var(--line);background:var(--bg);color:var(--ink)}
 .saved{font-size:13px;color:var(--muted);min-height:1.4em}
+.pitchbox{margin-top:18px}
+.sub{font:600 18px Outfit,Inter,sans-serif;margin:0 12px 0 0}
+.pview{position:relative;overflow:hidden;border-radius:10px;background:#16402c;touch-action:none;cursor:grab;margin-top:8px}
+.pview canvas{display:block;width:100%;height:100%}
+body.camp header,body.camp #v-review,body.camp #v-players,body.camp #popout,body.camp #warn{display:none}
+body.camp main .wrap{max-width:none;padding:8px}
+body.camp .pitchbox{margin:0}
 @media(max-width:600px){.imgs img{height:120px}.ask{position:static;transform:none;width:auto;margin-top:8px;box-shadow:none;border:1px solid var(--line)}}
 </style>
 </head>
@@ -94,6 +101,13 @@ input[type=text]{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:0
 <button class="b" id="flag">Aquí hi ha un error (E)</button>
 </div>
 <p class="note">Espai: reproduir o pausar. Roda del ratolí o doble clic: zoom on apuntes; arrossega per moure't. "Aquí hi ha un error" apunta el moment perquè el revisi.</p>
+</section>
+<section id="pitchbox" class="pitchbox">
+<div class="row"><h3 class="sub">Camp i posicions</h3>
+<button class="b" id="popout">Obre el camp en una altra finestra</button>
+<button class="b" id="pzreset">Camp sencer</button></div>
+<div class="pview" id="pview"><canvas id="pc"></canvas></div>
+<p class="note">El camp té el seu propi zoom: roda del ratolí, doble clic i arrossegar. Vermell: local. Blau: visitant. Negre: àrbitre. Blanc: pilota. Gris: sense equip. Rodona buida: posició estimada.</p>
 </section>
 <section id="v-players" hidden>
 <p class="note">Cada fitxa és un jugador tal com l'ha seguit la màquina. Escriu-hi el nom o el dorsal i sortirà damunt del jugador al vídeo. Si dues fitxes són el mateix jugador, posa'ls el mateix nom.</p>
@@ -195,8 +209,96 @@ function tick() {
     if (frameNow() >= data.n_frames) pause();
   }
   draw();
+  if (data) {
+    const f = frameNow();
+    if (f !== lastSent) { lastSent = f; drawPitch(f); if (popup) bc.postMessage({ f }); }
+  }
   requestAnimationFrame(tick);
 }
+
+/* ---------- pitch view ---------- */
+const CAMP = new URLSearchParams(location.search).has('camp');
+const bc = 'BroadcastChannel' in window ? new BroadcastChannel('pitch-replay') : { postMessage() {}, set onmessage(f) {} };
+let lastSent = -1, popup = null, pitchFrame = 0;
+const pc = $('pc'), pctx = pc.getContext('2d'), pview = $('pview');
+let pz = 1, ppx = 0, ppy = 0;
+const chunks = {}, CH = 250;
+function chunkFor(f) {
+  const k = Math.floor(f / CH);
+  if (!chunks[k]) {
+    chunks[k] = { data: null };
+    fetch('/api/positions?f0=' + k * CH + '&f1=' + (k + 1) * CH).then(r => r.json())
+      .then(d => { chunks[k].data = d; if (k === Math.floor(pitchFrame / CH)) drawPitch(pitchFrame); })
+      .catch(() => { delete chunks[k]; });
+  }
+  return chunks[k].data;
+}
+const COL = { home: '#e04848', away: '#4fb3e8', referee: '#111111', ball: '#ffffff', unknown: '#9aa5b1' };
+function pitchSize() {
+  const L = data.pitch.length + 8, W = data.pitch.width + 8;
+  const w = pview.clientWidth, h = Math.min(w * W / L, CAMP ? window.innerHeight - 90 : window.innerHeight * 0.6);
+  pview.style.height = h + 'px';
+  pc.width = Math.round(w * devicePixelRatio); pc.height = Math.round(h * devicePixelRatio);
+}
+function drawPitch(f) {
+  if (!data) return;
+  pitchFrame = f;
+  chunkFor(f + CH);
+  const rows = (chunkFor(f) || {})[String(f)] || [];
+  const L = data.pitch.length, W = data.pitch.width;
+  const base = Math.min(pc.width / (L + 8), pc.height / (W + 8));
+  const s = base * pz;
+  const ox = pc.width / 2 + ppx * devicePixelRatio, oy = pc.height / 2 + ppy * devicePixelRatio;
+  const X = x => ox + x * s, Y = y => oy + y * s;
+  pctx.fillStyle = '#1d5a3c'; pctx.fillRect(0, 0, pc.width, pc.height);
+  pctx.strokeStyle = '#ffffffb0'; pctx.lineWidth = Math.max(1, s * 0.12);
+  pctx.strokeRect(X(-L / 2), Y(-W / 2), L * s, W * s);
+  pctx.beginPath(); pctx.moveTo(X(0), Y(-W / 2)); pctx.lineTo(X(0), Y(W / 2)); pctx.stroke();
+  pctx.beginPath(); pctx.arc(X(0), Y(0), 9.15 * s, 0, 7); pctx.stroke();
+  for (const sgn of [-1, 1]) {
+    pctx.strokeRect(X(sgn > 0 ? L / 2 - 16.5 : -L / 2), Y(-20.16), 16.5 * s, 40.32 * s);
+    pctx.strokeRect(X(sgn > 0 ? L / 2 - 5.5 : -L / 2), Y(-9.16), 5.5 * s, 18.32 * s);
+  }
+  const r = Math.max(4, 0.9 * s);
+  pctx.font = '600 ' + Math.max(11, Math.round(r * 1.2)) + 'px Segoe UI, sans-serif';
+  pctx.textAlign = 'center'; pctx.textBaseline = 'bottom';
+  const order = { unknown: 0, referee: 1, away: 2, home: 3, ball: 4 };
+  rows.sort((a, b) => (order[a[1]] || 0) - (order[b[1]] || 0));
+  for (const [tid, role, x, y, seen] of rows) {
+    const rr = role === 'ball' ? r * 0.6 : r;
+    pctx.beginPath(); pctx.arc(X(x), Y(y), rr, 0, 7);
+    pctx.fillStyle = COL[role] || COL.unknown; pctx.strokeStyle = COL[role] || COL.unknown; pctx.lineWidth = Math.max(1.5, rr * 0.35);
+    if (seen) { pctx.fill(); pctx.strokeStyle = '#00000080'; pctx.lineWidth = 1; pctx.stroke(); } else pctx.stroke();
+    const label = role === 'home' ? (names[tid] || '') : '';
+    if (label) { pctx.fillStyle = '#fff'; pctx.fillText(label, X(x), Y(y) - rr - 2); }
+  }
+  if (!rows.length && !chunks[Math.floor(f / CH)]?.data) {
+    pctx.fillStyle = '#fff'; pctx.textAlign = 'left'; pctx.fillText('Carregant posicions…', 12, 24);
+  }
+}
+function pzoomAt(k, cx, cy) {
+  const nz = Math.max(1, Math.min(8, pz * k));
+  const mx = cx - pview.clientWidth / 2, my = cy - pview.clientHeight / 2;
+  ppx = mx - (mx - ppx) * nz / pz; ppy = my - (my - ppy) * nz / pz; pz = nz;
+  if (pz === 1) { ppx = 0; ppy = 0; }
+  drawPitch(pitchFrame);
+}
+pview.addEventListener('wheel', e => { e.preventDefault(); const b = pview.getBoundingClientRect(); pzoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - b.left, e.clientY - b.top); }, { passive: false });
+pview.addEventListener('dblclick', e => { const b = pview.getBoundingClientRect(); pzoomAt(pz < 2 ? 2.5 : 1 / pz, e.clientX - b.left, e.clientY - b.top); });
+let pdrag = null;
+pview.addEventListener('pointerdown', e => { pdrag = [e.clientX - ppx, e.clientY - ppy]; pview.setPointerCapture(e.pointerId); });
+pview.addEventListener('pointermove', e => { if (!pdrag) return; ppx = e.clientX - pdrag[0]; ppy = e.clientY - pdrag[1]; drawPitch(pitchFrame); });
+pview.addEventListener('pointerup', () => { pdrag = null; });
+$('pzreset').addEventListener('click', () => { pz = 1; ppx = 0; ppy = 0; drawPitch(pitchFrame); });
+new ResizeObserver(() => { if (data) { pitchSize(); drawPitch(pitchFrame); } }).observe(pview);
+$('popout').addEventListener('click', () => {
+  popup = window.open('/?camp=1', 'camp', 'width=1400,height=900');
+  if (!popup) { warn("El navegador ha bloquejat la finestra nova: permet les finestres emergents per a aquesta pàgina."); return; }
+  $('pitchbox').hidden = true;
+  const sendNames = () => bc.postMessage({ names });
+  setTimeout(sendNames, 1500);
+  const t = setInterval(() => { if (popup.closed) { clearInterval(t); popup = null; $('pitchbox').hidden = false; pitchSize(); drawPitch(pitchFrame); } }, 1000);
+});
 function stopAt(d) {
   active = d; vid.pause(); vid.currentTime = atFrame(d.f_start) + 0.001;
   $('qtitle').textContent = 'Dubte ' + (doubts.indexOf(d) + 1) + ' de ' + doubts.length + (names[d.track] ? ' · ' + names[d.track] : '');
@@ -284,12 +386,15 @@ function renderPlayers() {
 $('players').addEventListener('change', e => {
   const card = e.target.closest('[data-p]'); if (!card) return;
   const id = card.dataset.p; names[id] = e.target.value.trim();
+  bc.postMessage({ names });
   $('s' + id).textContent = 'Desant…';
   save('players/' + id, { name: names[id] }).then(() => { $('s' + id).textContent = 'Desat'; }).catch(() => { $('s' + id).textContent = "No s'ha pogut desar"; });
   stats();
 });
 function tab(which) {
   for (const w of ['review', 'players']) { $('t-' + w).setAttribute('aria-selected', String(w === which)); $('v-' + w).hidden = w !== which; }
+  $('pitchbox').hidden = which !== 'review' || !!popup;
+  if (!$('pitchbox').hidden) { pitchSize(); drawPitch(pitchFrame); }
   if (which !== 'review') pause();
 }
 $('t-review').addEventListener('click', () => tab('review'));
@@ -320,8 +425,16 @@ async function load() {
   doubts = data.doubts.filter(d => d.doubt && d.f_start != null).sort((a, b) => a.f_start - b.f_start);
   $('lead').textContent = 'De ' + mmss(data.start_s) + ' a ' + mmss(data.start_s + data.n_frames / data.fps) + ', només el nostre equip. El vídeo s\'atura sol als ' + doubts.length + ' moments en què la màquina no està segura de qui és qui i et fa zoom al jugador.';
   vid.src = data.video.file; vid.addEventListener('loadedmetadata', () => { if (vid.currentTime < data.start_s) vid.currentTime = data.start_s; }, { once: true });
+  if (CAMP) {
+    // Second screen: only the pitch, following the main window's video.
+    document.body.classList.add('camp'); document.title = 'Camp';
+    vid.removeAttribute('src');
+    bc.onmessage = e => { if (e.data.names) Object.assign(names, e.data.names); if (e.data.f != null) drawPitch(e.data.f); };
+    pitchSize(); drawPitch(0); connect();
+    return;
+  }
   for (const o of document.querySelectorAll('[data-s]')) o.classList.toggle('on', Number(o.dataset.s) === speed);
-  renderPlayers(); stats(); fit(); tick();
+  renderPlayers(); stats(); fit(); pitchSize(); tick();
   connect();
 }
 load();

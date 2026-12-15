@@ -52,7 +52,34 @@ class ReviewStore:
             return data
 
 
-def make_handler(data_path: Path, video: Path, store: ReviewStore):
+class Positions:
+    """Pitch positions of everyone, served a few seconds at a time."""
+
+    def __init__(self, frames_path: Path | None):
+        self.frames = None
+        if frames_path is not None and Path(frames_path).exists():
+            import pandas as pd
+
+            f = pd.read_parquet(frames_path, columns=["frame", "track_id", "role", "x", "y", "observed"])
+            self.frames = f.sort_values("frame").reset_index(drop=True)
+            self.starts = self.frames.frame.searchsorted
+
+    def chunk(self, f0: int, f1: int) -> dict:
+        if self.frames is None:
+            return {}
+        lo, hi = self.starts(f0, "left"), self.starts(f1, "left")
+        part = self.frames.iloc[lo:hi]
+        out: dict[str, list] = {}
+        for r in part.itertuples(index=False):
+            out.setdefault(str(int(r.frame)), []).append(
+                [int(r.track_id), r.role, round(float(r.x), 2), round(float(r.y), 2), bool(r.observed)]
+            )
+        return out
+
+
+def make_handler(data_path: Path, video: Path, store: ReviewStore, positions: "Positions | None" = None):
+    positions = positions or Positions(None)
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -75,6 +102,13 @@ def make_handler(data_path: Path, video: Path, store: ReviewStore):
                 return self._send(200, json.dumps(store.read()).encode(), "application/json")
             if path == "/video":
                 return self._video()
+            if path == "/api/positions":
+                q = dict(p.split("=", 1) for p in self.path.split("?", 1)[1].split("&") if "=" in p) if "?" in self.path else {}
+                try:
+                    f0, f1 = int(q.get("f0", 0)), int(q.get("f1", 0))
+                except ValueError:
+                    return self._send(400, b"bad range", "text/plain")
+                return self._send(200, json.dumps(positions.chunk(f0, f1)).encode(), "application/json")
             self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
@@ -128,9 +162,13 @@ def make_handler(data_path: Path, video: Path, store: ReviewStore):
     return Handler
 
 
-def serve(data_path: Path, video: Path, answers_path: Path, port: int = 8765, open_browser: bool = True):
+def serve(
+    data_path: Path, video: Path, answers_path: Path, port: int = 8765, open_browser: bool = True,
+    frames_path: Path | None = None,
+):
     store = ReviewStore(answers_path)
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(Path(data_path), Path(video), store))
+    handler = make_handler(Path(data_path), Path(video), store, Positions(frames_path))
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     print(f"Revisió oberta a {url}  (Ctrl+C per tancar)")
     if open_browser:

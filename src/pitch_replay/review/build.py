@@ -119,6 +119,7 @@ def build_review(folder: Path, video: Path, start_s: float, team_role: str = "ho
         "start_s": start_s,
         "n_frames": int(frames.frame.max()) + 1,
         "video": {"file": "video", "width": width, "height": height},
+        "pitch": {"length": float(meta.get("pitch_length", 105)), "width": float(meta.get("pitch_width", 68))},
         "boxes": per_frame,
         "players": players,
         "doubts": doubts,
