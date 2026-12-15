@@ -18,8 +18,12 @@ def track_colours(
     reader: VideoReader,
     samples_per_track: int = 12,
     saturated: float | None = None,
+    grass=None,
 ) -> pd.DataFrame:
     """Median torso colour per track in CIELAB.
+
+    ``grass`` (a :class:`~.grass.GrassModel` of this video) replaces the
+    generic green tests with the learned colour of this pitch.
 
     ``saturated`` (a fraction, e.g. 0.3) keeps only the most colourful
     non-grass pixels of each crop: on small, blurry distant players the kit
@@ -50,7 +54,16 @@ def track_colours(
             if crop.size == 0:
                 continue
             lab = cv2.cvtColor(crop.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
-            if saturated is not None:
+            if grass is not None:
+                # This video's own turf, learned per zone: no kit colour is
+                # mistaken for grass unless it really looks like the pitch.
+                model = grass.at(f) if hasattr(grass, "at") else grass
+                keep = ~model.is_grass(lab, (x1 + x2) / 2, (y1 + y2) / 2).reshape(
+                    crop.shape[:2]
+                )
+                if keep.sum() < 2:
+                    continue
+            elif saturated is not None:
                 # The HSV grass mask also swallows cyan and teal kits (it
                 # removed over 90% of a light-blue shirt); the CIELAB green
                 # test below is the grass filter in this mode.
@@ -61,7 +74,7 @@ def track_colours(
                     # Fluorescent keeper kits share the grass hue range.
                     keep = np.ones(crop.shape[:2], bool)
             pixels = lab[keep]
-            if saturated is not None:
+            if saturated is not None and grass is None:
                 # Grass that slips through the HSV mask (shadow, blur) is
                 # still green in CIELAB; fluorescent keeper kits are far
                 # yellower (b > 50) and survive.

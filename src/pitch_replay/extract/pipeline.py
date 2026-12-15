@@ -29,6 +29,7 @@ from .role_examples import RoleExamples, assign_roles_by_examples
 from .cleanup import stitch_tracks, clean_tracks
 from .ball import select_ball
 from .fixed_camera import FixedCameraModel, RectifiedReader, save_fixed_calibration
+from .grass import fit_grass_over_time, pitch_mask_from_model
 
 
 @dataclass
@@ -120,6 +121,32 @@ def mapping_segments(mappings, shots):
             )
         )
     return result
+
+
+TEAM_SIZE = {"home": 11, "away": 11, "referee": 1}
+
+
+def _drop_excess_carries(cleaned: pd.DataFrame, role_by_id: dict) -> pd.DataFrame:
+    """Remove held (unobserved) positions that would break a headcount.
+
+    A lost track keeps its last position for a moment so a player does not
+    blink out. When the same player is already seen again under a new track,
+    the held copy is a ghost: a team cannot have twelve players.
+    """
+    if cleaned.empty:
+        return cleaned
+    role = cleaned.track_id.map(role_by_id).fillna("unknown")
+    seen = (
+        cleaned.loc[cleaned.observed]
+        .assign(role=role)
+        .groupby(["frame", "role"])
+        .track_id.nunique()
+    )
+    key = pd.MultiIndex.from_arrays([cleaned.frame, role])
+    seen_now = seen.reindex(key).fillna(0).to_numpy()
+    cap = role.map(TEAM_SIZE).fillna(np.inf).to_numpy()
+    ghost = ~cleaned.observed.to_numpy() & (seen_now >= cap)
+    return cleaned.loc[~ghost].reset_index(drop=True)
 
 
 def _atomic_write(path: Path, suffix: str, write: Callable[[str], None]) -> None:
@@ -379,6 +406,7 @@ def run_extract(
             source,
             tracks,
             Path(__file__).with_name("teams.py").read_text(),
+            Path(__file__).with_name("grass.py").read_text(),
             "source-frame colours" if fixed is not None else None,
             config.role_examples is not None,
         )
@@ -388,11 +416,20 @@ def run_extract(
             if colour_path.exists():
                 return pd.read_parquet(colour_path)
             if fixed is not None:
+                # Learn this pitch's turf from player-free median frames,
+                # again every few minutes as daylight fades or lights come on.
+                grass = fit_grass_over_time(
+                    reader.read_source,
+                    reader.info.n_frames,
+                    pitch_mask_from_model(fixed),
+                    fps,
+                )
                 # Kit colours come from the upright people in source frames.
                 sampled = track_colours(
                     fixed.boxes_to_source(tracks.assign(cls=tracks.get("cls", "person"))),
                     reader.source_frames(),
                     saturated=0.3 if config.role_examples is not None else None,
+                    grass=grass,
                 )
             else:
                 sampled = track_colours(tracks, reader)
@@ -444,6 +481,7 @@ def run_extract(
         ball_dets.attrs.update(pitch_length=length, pitch_width=width)
         ball = stage("ball", lambda: select_ball(ball_dets, mappings, fps))
         role_by_id = roles.set_index("track_id").role.to_dict()
+        cleaned = _drop_excess_carries(cleaned, role_by_id)
         rows = []
         for r in cleaned.itertuples():
             rows.append(

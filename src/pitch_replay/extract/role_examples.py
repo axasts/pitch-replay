@@ -267,7 +267,12 @@ def assign_roles_by_examples(
             else:
                 outfield = (role != "unknown") & ~keeper
                 deepest = depth[outfield].max() if outfield.any() else -np.inf
-                candidates = (role == "unknown") & near_goal & (depth > deepest) & (depth > 0)
+                # Tracks kept only by the loose referee/team match are still
+                # weak evidence; a washed-out keeper often lands there.
+                loose = (distance > examples.max_distance) & referee_like
+                candidates = (
+                    ((role == "unknown") | loose) & near_goal & (depth > deepest) & (depth > 0)
+                )
                 if not candidates.any():
                     continue
                 k = np.flatnonzero(candidates)[np.argmax(depth[candidates])]
@@ -281,9 +286,15 @@ def assign_roles_by_examples(
     # Headcount limits: per frame, keep the best colour matches of each role.
     active = positions.loc[positions.track_id.isin(assigned.track_id), ["frame", "track_id"]]
     active = active.merge(assigned, on="track_id")
+    life = active.groupby("track_id").frame.transform("size")
+    active = active.assign(life=life)
     demote = set()
     for r, cap in caps.items():
-        rows = active.loc[active.role.eq(r)].sort_values("distance")
+        # The one referee is whoever is there all along: a dark-kitted
+        # fragment that briefly overlaps him is the one to lose the role.
+        order = ["life", "distance"] if r == "referee" else ["distance"]
+        ascending = [False, True] if r == "referee" else [True]
+        rows = active.loc[active.role.eq(r)].sort_values(order, ascending=ascending)
         over = rows.groupby("frame").cumcount() >= cap
         # A track demoted in most of its frames loses the role entirely.
         share = over.groupby(rows.track_id).mean()
