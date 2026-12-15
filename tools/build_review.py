@@ -1,4 +1,4 @@
-"""Build the review data for the player-validation page.
+﻿"""Build the review data for the player-validation page.
 
 For our team only (rival identities do not matter), writes a JSON with:
   players: one card per track with a few crops, to name who is who;
@@ -178,18 +178,65 @@ def write_clip(path: Path, tid: int, fa: int, fb: int, f_end: int, f_start: int)
     return {"clip": path.name, "pause_s": round((f_start - lo) / fps, 2)}
 
 
-clip_dir = args.out.parent / "clips"
-clip_dir.mkdir(parents=True, exist_ok=True)
+VIDEO_W = 2880
+
+
+def write_full_video(path: Path) -> tuple[float, int]:
+    """The whole reviewed range, scaled to VIDEO_W wide, for live review."""
+    n = int(frames.frame.max()) + 1
+    W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    s = VIDEO_W / W
+    oh = int(round(H * s / 2)) * 2
+    cap.set(cv2.CAP_PROP_POS_FRAMES, first)
+    proc = subprocess.Popen(
+        [shutil.which("ffmpeg"), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
+         "-s", f"{VIDEO_W}x{oh}", "-r", str(fps), "-i", "-", "-c:v", "libx264", "-preset", "medium",
+         "-crf", "24", "-pix_fmt", "yuv420p", "-g", str(int(fps)), "-movflags", "+faststart", str(path)],
+        stdin=subprocess.PIPE,
+    )
+    for _ in range(n):
+        ok, im = cap.read()
+        if not ok:
+            break
+        proc.stdin.write(cv2.resize(im, (VIDEO_W, oh), interpolation=cv2.INTER_AREA).tobytes())
+    proc.stdin.close()
+    proc.wait()
+    return s, oh
+
+
+scale, video_h = write_full_video(args.out.parent / "video.mp4")
+# Per-frame boxes of our team in video pixels: [track, fragment, x1, y1, x2, y2].
+track_boxes: dict[int, list] = {}
+for r in src.itertuples():
+    track_boxes.setdefault(int(r.frame), []).append(
+        [int(r.track_id), int(r.fragment)] + [round(float(v) * scale, 1) for v in (r.x1, r.y1, r.x2, r.y2)]
+    )
 for d in doubts:
     spec = d.pop("_clip", None)
     if spec:
-        d.update(write_clip(clip_dir / f"{d['id']}.mp4", *spec))
+        tid, fa, fb, f_end, f_start = spec
+        last = src[(src.track_id == tid) & (src.fragment == fa) & (src.frame == f_end)]
+        d.update(
+            {
+                "frag_a": fa,
+                "frag_b": fb,
+                "f_end": f_end,
+                "f_start": f_start,
+                "box_a": [round(float(v) * scale, 1) for v in last.iloc[0][["x1", "y1", "x2", "y2"]]]
+                if len(last)
+                else None,
+            }
+        )
 
 args.out.parent.mkdir(parents=True, exist_ok=True)
 data = {
     "source": str(args.folder),
     "team": args.team,
     "start_s": args.start_s,
+    "fps": fps,
+    "video": {"file": "video.mp4", "width": VIDEO_W, "height": video_h},
+    "boxes": {str(k): v for k, v in track_boxes.items()},
     "players": players,
     "doubts": doubts,
     "images": images,

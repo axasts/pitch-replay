@@ -1,10 +1,10 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ca">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Validar jugadors</title>
-<meta name="claude:search" content="A review page for football tracking: confirm whether two clips of a player are the same person and name each player of the team. Shows image crops before and after each join with yes or no buttons, and player cards with a name field. Similar to a labelling or annotation queue.">
+<meta name="claude:search" content="A football match review player: the whole video plays with the team's players boxed and named, and it stops by itself wherever the tracking is unsure who is who, asking the viewer to confirm. Also has player cards to type each player's name. Like a video annotation or labelling tool with zoom.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -13,89 +13,93 @@
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 header{background:var(--band);color:var(--bandink)}
-.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
-header .wrap{padding-top:22px;padding-bottom:18px}
-h1{font:600 clamp(32px,5vw,48px)/1.05 Outfit,Inter,sans-serif;margin:0 0 6px}
-header p{margin:0 0 14px;max-width:70ch}
-.stats{display:flex;flex-wrap:wrap;gap:10px 28px}
-.stat b{font:600 30px/1 Outfit,Inter,sans-serif;display:block}
+.wrap{max-width:1600px;margin:0 auto;padding:0 16px}
+header .wrap{padding-top:18px;padding-bottom:14px;display:flex;flex-wrap:wrap;gap:12px 28px;align-items:end}
+h1{font:600 clamp(28px,4vw,44px)/1.05 Outfit,Inter,sans-serif;margin:0;flex:1 1 280px}
+.stats{display:flex;flex-wrap:wrap;gap:8px 24px}
+.stat b{font:600 26px/1 Outfit,Inter,sans-serif;display:block}
 .stat span{font-size:14px}
-nav{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+nav{display:flex;gap:8px;flex-wrap:wrap}
 nav button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:22px;border:2px solid currentColor;background:transparent;color:inherit;cursor:pointer}
 nav button[aria-selected=true]{background:var(--bandink);color:var(--band)}
-main .wrap{padding-top:20px;padding-bottom:60px}
-.note{font-size:14px;color:var(--muted);margin:0 0 16px}
-.warn{background:var(--org);color:#10223a;padding:10px 14px;border-radius:8px;margin:0 0 16px;font-weight:600}
-.list{display:grid;gap:16px}
+main .wrap{padding-top:16px;padding-bottom:60px}
+.note{font-size:14px;color:var(--muted);margin:0 0 12px;max-width:90ch}
+.warn{background:var(--org);color:#10223a;padding:10px 14px;border-radius:8px;margin:0 0 12px;font-weight:600}
+.view{position:relative;overflow:hidden;background:#000;border-radius:10px;touch-action:none;cursor:grab}
+.view.drag{cursor:grabbing}
+.layer{position:absolute;left:0;top:0;transform-origin:0 0}
+.layer video,.layer canvas{position:absolute;left:0;top:0;width:100%;height:100%}
+.ask{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:var(--bg);color:var(--ink);border-radius:12px;padding:12px 14px;box-shadow:0 6px 24px #0008;width:min(640px,calc(100% - 24px))}
+.ask h2{font:600 20px/1.2 Outfit,Inter,sans-serif;margin:0 0 4px}
+.ask p{margin:0 0 10px;font-size:14px;color:var(--muted)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button.b{font:600 16px Inter,sans-serif;min-height:44px;padding:0 14px;border-radius:8px;border:2px solid var(--line);background:var(--soft);color:var(--ink);cursor:pointer}
+button.b.on{border-color:var(--org);background:var(--org);color:#10223a}
+button.b.yes{background:#2e8b57;border-color:#2e8b57;color:#fff}
+button.b.no{background:#c0392b;border-color:#c0392b;color:#fff}
+button:focus-visible,input:focus-visible{outline:3px solid var(--org);outline-offset:2px}
+.bar{margin-top:10px}
+.time{font:600 16px Inter,sans-serif;font-variant-numeric:tabular-nums;min-width:7.5em}
+.scrub{position:relative;flex:1 1 300px;height:44px;display:flex;align-items:center}
+.scrub input{width:100%;margin:0}
+.marks{position:absolute;left:0;right:0;top:4px;height:8px;pointer-events:none}
+.marks i{position:absolute;width:4px;height:8px;margin-left:-2px;border-radius:2px;background:var(--org)}
+.marks i.same{background:#2e8b57}.marks i.other{background:#c0392b}.marks i.unsure{background:var(--muted)}
+.k-or{color:var(--org)}.k-sky{color:var(--sky)}
+.players{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
 .card{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--soft)}
-.card.done{opacity:.6}
 .card h2{font:600 20px/1.2 Outfit,Inter,sans-serif;margin:0 0 4px}
 .meta{font-size:14px;color:var(--muted);margin:0 0 10px}
-.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
-.pair h3{font-size:14px;margin:0 0 6px;font-weight:600}
 .imgs{display:flex;gap:6px;overflow-x:auto}
 .imgs img{height:160px;width:auto;border-radius:6px;background:#000;flex:none}
-.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.acts button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:2px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
-.acts button.on{border-color:var(--org);background:var(--org);color:#10223a}
-button:focus-visible,input:focus-visible{outline:3px solid var(--org);outline-offset:2px}
-.players{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
 label{font-size:14px;font-weight:600;display:block;margin-top:10px}
-input{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:0 12px;border-radius:8px;border:2px solid var(--line);background:var(--bg);color:var(--ink)}
+input[type=text]{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:0 12px;border-radius:8px;border:2px solid var(--line);background:var(--bg);color:var(--ink)}
 .saved{font-size:13px;color:var(--muted);min-height:1.4em}
-.filter{display:flex;gap:8px;align-items:center;margin:0 0 14px;font-size:15px}
-.filter input{width:22px;min-height:22px}
-video{width:100%;aspect-ratio:16/9;background:#000;border-radius:8px;display:block}
-.k-or{color:var(--org)}.k-sky{color:var(--sky)}
-.speed{display:flex;gap:6px;align-items:center;font-size:14px;margin-inline-start:auto}
-.speed button{min-height:44px;padding:0 12px}
-.sub{font:600 18px Outfit,Inter,sans-serif;margin:24px 0 8px}
-.queue{display:flex;flex-wrap:wrap;gap:8px}
-.queue button{font:600 15px Inter,sans-serif;min-height:44px;padding:0 12px;border-radius:8px;border:2px solid var(--line);background:var(--soft);color:var(--ink);cursor:pointer}
-.queue button.cur{border-color:var(--org)}
-.queue button.same{background:#2e8b57;color:#fff;border-color:#2e8b57}
-.queue button.other{background:#c0392b;color:#fff;border-color:#c0392b}
-.queue button.unsure{background:var(--line)}
-@media(max-width:600px){.imgs img{height:120px}.speed{margin-inline-start:0}}
+@media(max-width:600px){.imgs img{height:120px}.ask{position:static;transform:none;width:auto;margin-top:8px;box-shadow:none;border:1px solid var(--line)}}
 </style>
 </head>
 <body>
 <header><div class="wrap">
 <h1>Validar jugadors</h1>
-<p id="lead">Carregant les dades…</p>
 <div class="stats">
-<div class="stat"><b id="sd">–</b><span>dubtes resolts</span></div>
-<div class="stat"><b id="sp">–</b><span>jugadors amb nom</span></div>
-<div class="stat"><b id="sc">–</b><span>unions clares (no cal mirar-les)</span></div>
+<div class="stat"><b id="sd">â€“</b><span>dubtes resolts</span></div>
+<div class="stat"><b id="sp">â€“</b><span>jugadors amb nom</span></div>
+<div class="stat"><b id="sf">0</b><span>errors marcats</span></div>
 </div>
 <nav role="tablist">
-<button id="t-doubts" role="tab" aria-selected="true">Dubtes</button>
+<button id="t-review" role="tab" aria-selected="true">RevisiÃ³</button>
 <button id="t-players" role="tab" aria-selected="false">Jugadors</button>
 </nav>
 </div></header>
 <main><div class="wrap">
 <div id="warn" class="warn" hidden></div>
-<section id="v-doubts">
-<p class="note">El vídeo passa ràpid i s'atura quan el jugador torna a aparèixer. <b class="k-or">Taronja</b>: el jugador abans de perdre'l. <b class="k-sky">Blau</b>: qui la màquina creu que és el mateix. És la mateixa persona? Tecles: 1 sí, 2 no, 3 no ho sé, espai torna a veure.</p>
-<div id="stage" class="card">
-<h2 id="dtitle">–</h2>
-<p class="meta" id="dmeta"></p>
-<video id="vid" muted playsinline preload="auto"></video>
-<div class="acts">
-<button data-a="same">Sí, és el mateix</button>
-<button data-a="other">No, és un altre</button>
-<button data-a="unsure">No ho sé</button>
-<button id="replay">Torna a veure</button>
-<button id="cont">Continua el vídeo</button>
-<span class="speed">Velocitat
-<button data-s="1">1×</button><button data-s="2">2×</button><button data-s="4">4×</button></span>
+<section id="v-review">
+<p class="note" id="lead">Carregant el vÃ­deoâ€¦</p>
+<div class="view" id="view">
+<div class="layer" id="layer"><video id="vid" muted playsinline preload="auto"></video><canvas id="cv"></canvas></div>
+<div class="ask" id="ask" hidden>
+<h2 id="qtitle">Qui Ã©s?</h2>
+<p>El jugador en <b class="k-or">taronja</b> s'ha perdut aquÃ­. El <b class="k-sky">blau</b> Ã©s qui la mÃ quina creu que Ã©s ell. Ã‰s la mateixa persona?</p>
+<div class="row">
+<button class="b yes" data-a="same">SÃ­, Ã©s ell (1)</button>
+<button class="b no" data-a="other">No, Ã©s un altre (2)</button>
+<button class="b" data-a="unsure">No ho sÃ© (3)</button>
+<button class="b" id="back">Torna a veure (R)</button>
 </div>
 </div>
-<h3 class="sub">Tots els dubtes</h3>
-<div id="queue" class="queue"></div>
+</div>
+<div class="row bar">
+<button class="b" id="play">Reprodueix</button>
+<span class="time" id="time">0:00</span>
+<div class="scrub"><div class="marks" id="marks"></div><input type="range" id="seek" min="0" max="1000" value="0" aria-label="PosiciÃ³ del vÃ­deo"></div>
+<button class="b" data-s="1">1Ã—</button><button class="b" data-s="2">2Ã—</button><button class="b" data-s="4">4Ã—</button>
+<button class="b" id="zin">Zoom +</button><button class="b" id="zout">Zoom âˆ’</button>
+<button class="b" id="flag">AquÃ­ hi ha un error (E)</button>
+</div>
+<p class="note">Espai: reproduir o pausar. Roda del ratolÃ­ o doble clic: zoom on apuntes; arrossega per moure't. "AquÃ­ hi ha un error" apunta el moment perquÃ¨ el revisi.</p>
 </section>
 <section id="v-players" hidden>
-<p class="note">Cada fitxa és un jugador tal com l'ha seguit la màquina, amb imatges de diferents moments. Escriu-hi el nom o el dorsal. Si dues fitxes són el mateix jugador, posa'ls el mateix nom.</p>
+<p class="note">Cada fitxa Ã©s un jugador tal com l'ha seguit la mÃ quina. Escriu-hi el nom o el dorsal i sortirÃ  damunt del jugador al vÃ­deo. Si dues fitxes sÃ³n el mateix jugador, posa'ls el mateix nom.</p>
 <div id="players" class="players"></div>
 </section>
 </div></main>
@@ -104,79 +108,170 @@ video{width:100%;aspect-ratio:16/9;background:#000;border-radius:8px;display:blo
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const mmss = t => { const m = Math.floor(t / 60), s = Math.floor(t % 60); return m + ':' + String(s).padStart(2, '0'); };
-let data = null, db = null;
+let data = null, db = null, doubts = [], speed = 2, active = null, flags = 0;
 const answers = {}, names = {};
-const LABEL = { same: 'Sí, és el mateix', other: 'No, és un altre', unsure: 'No ho sé' };
+const vid = $('vid'), cv = $('cv'), ctx = cv.getContext('2d'), view = $('view'), layer = $('layer');
+let zoom = 1, panX = 0, panY = 0;
 
-function img(key) {
-  const b = data.images[key];
-  return b ? '<img alt="" src="data:image/jpeg;base64,' + b + '">' : '';
-}
+function warn(msg) { $('warn').textContent = msg; $('warn').hidden = false; }
 
 function stats() {
-  const ds = data.doubts.filter(d => d.doubt);
-  $('sd').textContent = ds.filter(d => answers[d.id]).length + ' / ' + ds.length;
+  $('sd').textContent = doubts.filter(d => answers[d.id]).length + ' / ' + doubts.length;
   $('sp').textContent = data.players.filter(p => (names[p.id] || '').trim()).length + ' / ' + data.players.length;
-  $('sc').textContent = data.doubts.length - ds.length;
+  $('sf').textContent = flags;
 }
 
-let cur = 0, speed = 2, pauseAt = 0, paused = false;
-const doubtList = () => data.doubts.filter(d => d.doubt && d.clip);
-
-function renderQueue() {
-  $('queue').innerHTML = doubtList().map((d, i) =>
-    '<button data-i="' + i + '" class="' + (answers[d.id] || '') + (i === cur ? ' cur' : '') + '">' + mmss(d.t_s) + '</button>').join('');
+function marks() {
+  const dur = vid.duration || 1;
+  $('marks').innerHTML = doubts.map(d => '<i class="' + (answers[d.id] || '') + '" style="left:' + (d.f_start / data.fps / dur * 100) + '%"></i>').join('');
 }
 
-function show(i) {
-  const ds = doubtList();
-  if (!ds.length) { $('dtitle').textContent = 'No hi ha dubtes'; return; }
-  cur = Math.max(0, Math.min(ds.length - 1, i));
-  const d = ds[cur];
-  $('dtitle').textContent = 'Dubte ' + (cur + 1) + ' de ' + ds.length + ' · minut ' + mmss(d.t_s);
-  $('dmeta').textContent = 'Perdut ' + d.gap_s + ' s · company més proper a ' + d.nearest_m + ' m' +
-    (names[d.track] ? ' · fitxa de ' + names[d.track] : '') + (answers[d.id] ? ' · resposta: ' + LABEL[answers[d.id]] : '');
-  for (const b of document.querySelectorAll('#stage button[data-a]')) b.classList.toggle('on', b.dataset.a === answers[d.id]);
-  pauseAt = d.pause_s; paused = false;
-  const v = $('vid');
-  v.src = 'clips/' + encodeURIComponent(d.clip);
-  v.playbackRate = speed;
-  v.play().catch(() => {});
-  renderQueue();
+/* ---------- layout & zoom ---------- */
+function fit() {
+  const w = view.clientWidth, h = w * data.video.height / data.video.width;
+  view.style.height = h + 'px';
+  layer.style.width = w + 'px'; layer.style.height = h + 'px';
+  cv.width = Math.round(w * devicePixelRatio * Math.min(zoom, 3));
+  cv.height = Math.round(h * devicePixelRatio * Math.min(zoom, 3));
+  clampPan(); applyZoom(); draw();
+}
+function clampPan() {
+  const w = view.clientWidth, h = view.clientHeight;
+  panX = Math.min(0, Math.max(w - w * zoom, panX));
+  panY = Math.min(0, Math.max(h - h * zoom, panY));
+}
+function applyZoom() { layer.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ')'; }
+function zoomAt(f, cx, cy) {
+  const nz = Math.max(1, Math.min(8, zoom * f));
+  panX = cx - (cx - panX) * nz / zoom; panY = cy - (cy - panY) * nz / zoom; zoom = nz;
+  fit();
+}
+view.addEventListener('wheel', e => { e.preventDefault(); const r = view.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+view.addEventListener('dblclick', e => { const r = view.getBoundingClientRect(); zoomAt(zoom < 2 ? 3 : 1 / zoom, e.clientX - r.left, e.clientY - r.top); });
+let dragFrom = null;
+view.addEventListener('pointerdown', e => { if (e.target.closest('.ask')) return; dragFrom = [e.clientX - panX, e.clientY - panY]; view.classList.add('drag'); view.setPointerCapture(e.pointerId); });
+view.addEventListener('pointermove', e => { if (!dragFrom) return; panX = e.clientX - dragFrom[0]; panY = e.clientY - dragFrom[1]; clampPan(); applyZoom(); });
+view.addEventListener('pointerup', () => { dragFrom = null; view.classList.remove('drag'); });
+$('zin').addEventListener('click', () => zoomAt(1.5, view.clientWidth / 2, view.clientHeight / 2));
+$('zout').addEventListener('click', () => zoomAt(1 / 1.5, view.clientWidth / 2, view.clientHeight / 2));
+new ResizeObserver(() => data && fit()).observe(view);
+
+/* ---------- drawing ---------- */
+const frameNow = () => Math.round(vid.currentTime * data.fps);
+function draw() {
+  if (!data) return;
+  const f = frameNow();
+  const k = cv.width / data.video.width;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.font = '600 ' + Math.max(11, 13 * k * 1.5) + 'px Inter, sans-serif';
+  ctx.textBaseline = 'bottom';
+  const boxes = data.boxes[String(f)] || [];
+  for (const [tid, frag, x1, y1, x2, y2] of boxes) {
+    let col = '#ffffff', lw = 1.5;
+    if (active && tid === active.track && frag === active.frag_b) { col = '#4fb3e8'; lw = 4; }
+    ctx.strokeStyle = col; ctx.lineWidth = lw * Math.max(1, k);
+    ctx.strokeRect(x1 * k, y1 * k, (x2 - x1) * k, (y2 - y1) * k);
+    const label = names[tid] || '';
+    if (label) {
+      const tw = ctx.measureText(label).width + 6;
+      ctx.fillStyle = '#10223acc'; ctx.fillRect(x1 * k, y1 * k - 18 * Math.max(1, k * 1.2), tw, 18 * Math.max(1, k * 1.2));
+      ctx.fillStyle = '#fff'; ctx.fillText(label, x1 * k + 3, y1 * k - 2);
+    }
+  }
+  if (active && active.box_a) {
+    const [x1, y1, x2, y2] = active.box_a;
+    ctx.setLineDash([8, 6]); ctx.strokeStyle = '#ff7a1a'; ctx.lineWidth = 4 * Math.max(1, k);
+    ctx.strokeRect(x1 * k, y1 * k, (x2 - x1) * k, (y2 - y1) * k); ctx.setLineDash([]);
+  }
 }
 
-function replay() {
-  const v = $('vid'); paused = false; v.currentTime = 0; v.playbackRate = speed; v.play().catch(() => {});
+/* ---------- playback & doubts ---------- */
+let passed = new Set();
+function tick() {
+  if (data && !vid.paused) {
+    const f = frameNow();
+    const d = doubts.find(d => !answers[d.id] && !passed.has(d.id) && f >= d.f_start && f < d.f_start + data.fps);
+    if (d) stopAt(d);
+    $('time').textContent = mmss(vid.currentTime + data.start_s);
+    if (!seeking) $('seek').value = Math.round(vid.currentTime / (vid.duration || 1) * 1000);
+  }
+  draw();
+  requestAnimationFrame(tick);
 }
-
-$('vid').addEventListener('timeupdate', () => {
-  const v = $('vid');
-  if (!paused && v.currentTime >= pauseAt) { paused = true; v.pause(); v.currentTime = pauseAt; }
-});
-$('vid').addEventListener('loadedmetadata', () => { $('vid').playbackRate = speed; });
-$('replay').addEventListener('click', replay);
-$('cont').addEventListener('click', () => { const v = $('vid'); paused = true; v.playbackRate = 1; v.play().catch(() => {}); });
-for (const b of document.querySelectorAll('.speed button')) b.addEventListener('click', () => {
-  speed = Number(b.dataset.s);
-  for (const o of document.querySelectorAll('.speed button')) o.classList.toggle('on', o === b);
-  $('vid').playbackRate = speed;
-});
-$('queue').addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (b) show(Number(b.dataset.i)); });
-
+function stopAt(d) {
+  active = d; vid.pause(); vid.currentTime = d.f_start / data.fps + 0.001;
+  $('qtitle').textContent = 'Dubte ' + (doubts.indexOf(d) + 1) + ' de ' + doubts.length + (names[d.track] ? ' Â· ' + names[d.track] : '');
+  for (const b of document.querySelectorAll('#ask [data-a]')) b.classList.toggle('on', b.dataset.a === answers[d.id]);
+  $('ask').hidden = false; $('play').textContent = 'Reprodueix';
+  // Zoom in on the doubt so a far player is big enough to judge.
+  if (d.box_a) {
+    const w = view.clientWidth, s = w / data.video.width;
+    const cx = (d.box_a[0] + d.box_a[2]) / 2 * s, cy = (d.box_a[1] + d.box_a[3]) / 2 * s;
+    zoom = 1; panX = 0; panY = 0;
+    const target = Math.min(6, Math.max(2, 120 / ((d.box_a[3] - d.box_a[1]) * s)));
+    zoom = target; panX = w / 2 - cx * zoom; panY = view.clientHeight / 2 - cy * zoom; fit();
+  }
+  draw();
+}
 function answer(a) {
-  const d = doubtList()[cur];
-  if (!d) return;
-  answers[d.id] = a;
-  save('doubts/' + d.id, { answer: a }).catch(() => warn('No s\'ha pogut desar la resposta.'));
-  stats();
-  const ds = doubtList();
-  let next = ds.findIndex((x, i) => i > cur && !answers[x.id]);
-  if (next < 0) next = ds.findIndex(x => !answers[x.id]);
-  if (next >= 0) show(next); else { show(cur); $('dtitle').textContent = 'Tots els dubtes resolts. Gràcies!'; }
+  if (!active) return;
+  const d = active;
+  answers[d.id] = a; passed.add(d.id);
+  save('doubts/' + d.id, { answer: a }).catch(() => warn("No s'ha pogut desar la resposta."));
+  active = null; $('ask').hidden = true; stats(); marks();
+  zoom = 1; panX = 0; panY = 0; fit();
+  play();
 }
+function play() { vid.playbackRate = speed; vid.play().then(() => { $('play').textContent = 'Pausa'; }).catch(() => {}); }
+function pause() { vid.pause(); $('play').textContent = 'Reprodueix'; }
+$('play').addEventListener('click', () => {
+  if (active) { passed.add(active.id); active = null; $('ask').hidden = true; }
+  vid.paused ? play() : pause();
+});
+$('back').addEventListener('click', () => {
+  if (!active) return;
+  const d = active; $('ask').hidden = true; active = null;
+  vid.currentTime = Math.max(0, d.f_end / data.fps - 3);
+  vid.playbackRate = 1; vid.play().catch(() => {});
+  zoom = 1; panX = 0; panY = 0; fit();
+});
+for (const b of document.querySelectorAll('#ask [data-a]')) b.addEventListener('click', () => answer(b.dataset.a));
+for (const b of document.querySelectorAll('[data-s]')) b.addEventListener('click', () => {
+  speed = Number(b.dataset.s); if (!vid.paused) vid.playbackRate = speed;
+  for (const o of document.querySelectorAll('[data-s]')) o.classList.toggle('on', o === b);
+});
+let seeking = false;
+$('seek').addEventListener('input', () => {
+  seeking = true; vid.currentTime = $('seek').value / 1000 * (vid.duration || 0);
+  // Seeking past a doubt keeps it asking next time it is played through.
+  passed = new Set(); active = null; $('ask').hidden = true;
+  $('time').textContent = mmss(vid.currentTime + data.start_s);
+});
+$('seek').addEventListener('change', () => { seeking = false; });
+vid.addEventListener('seeked', draw);
+vid.addEventListener('loadedmetadata', marks);
+vid.addEventListener('ended', () => { $('play').textContent = 'Reprodueix'; });
+$('flag').addEventListener('click', flag);
+function flag() {
+  const t = Math.round((vid.currentTime + data.start_s) * 10) / 10;
+  flags++; stats();
+  save('flags/f' + Date.now(), { t_s: t, frame: frameNow() }).catch(() => warn("No s'ha pogut desar la marca."));
+  $('flag').textContent = 'Marcat a ' + mmss(t); setTimeout(() => { $('flag').textContent = 'AquÃ­ hi ha un error (E)'; }, 1500);
+}
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
+  if ($('v-review').hidden) return;
+  if (e.key === ' ') { e.preventDefault(); $('play').click(); return; }
+  if (active) {
+    const a = { '1': 'same', '2': 'other', '3': 'unsure' }[e.key];
+    if (a) answer(a); else if (e.key === 'r' || e.key === 'R') $('back').click();
+    return;
+  }
+  if (e.key === 'e' || e.key === 'E') flag();
+});
 
-function renderDoubts() { renderQueue(); }
-
+/* ---------- players ---------- */
+function img(key) { const b = data.images[key]; return b ? '<img alt="" src="data:image/jpeg;base64,' + b + '">' : ''; }
 function renderPlayers() {
   $('players').innerHTML = data.players.map(p =>
     '<article class="card" data-p="' + p.id + '">' +
@@ -184,91 +279,55 @@ function renderPlayers() {
     '<p class="meta">De ' + mmss(p.from_s) + ' a ' + mmss(p.to_s) + '</p>' +
     '<div class="imgs">' + p.crops.map(img).join('') + '</div>' +
     '<label for="n' + p.id + '">Nom o dorsal</label>' +
-    '<input id="n' + p.id + '" autocomplete="off" value="' + esc(names[p.id] || '') + '">' +
-    '<div class="saved" id="s' + p.id + '"></div>' +
-    '</article>').join('');
+    '<input type="text" id="n' + p.id + '" autocomplete="off" value="' + esc(names[p.id] || '') + '">' +
+    '<div class="saved" id="s' + p.id + '"></div></article>').join('');
 }
+$('players').addEventListener('change', e => {
+  const card = e.target.closest('[data-p]'); if (!card) return;
+  const id = card.dataset.p; names[id] = e.target.value.trim();
+  $('s' + id).textContent = 'Desantâ€¦';
+  save('players/' + id, { name: names[id] }).then(() => { $('s' + id).textContent = 'Desat'; }).catch(() => { $('s' + id).textContent = "No s'ha pogut desar"; });
+  stats();
+});
+function tab(which) {
+  for (const w of ['review', 'players']) { $('t-' + w).setAttribute('aria-selected', String(w === which)); $('v-' + w).hidden = w !== which; }
+  if (which !== 'review') pause();
+}
+$('t-review').addEventListener('click', () => tab('review'));
+$('t-players').addEventListener('click', () => tab('players'));
 
+/* ---------- storage ---------- */
 let writing = Promise.resolve();
 function save(path, value) {
   if (!db) return Promise.reject(new Error('no db'));
   writing = writing.then(() => db.doc(path).set(Object.assign({ at: new Date().toISOString() }, value)));
   return writing;
 }
-
-for (const b of document.querySelectorAll('#stage button[data-a]')) b.addEventListener('click', () => answer(b.dataset.a));
-
-document.addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT' || $('v-doubts').hidden) return;
-  if (e.key === ' ') { e.preventDefault(); replay(); return; }
-  const k = { '1': 'same', '2': 'other', '3': 'unsure' }[e.key];
-  if (k) answer(k);
-});
-
-$('players').addEventListener('change', e => {
-  const card = e.target.closest('[data-p]');
-  if (!card) return;
-  const id = card.dataset.p;
-  names[id] = e.target.value.trim();
-  $('s' + id).textContent = 'Desant…';
-  save('players/' + id, { name: names[id] })
-    .then(() => { $('s' + id).textContent = 'Desat'; })
-    .catch(() => { $('s' + id).textContent = 'No s\'ha pogut desar'; });
-  stats();
-});
-
-
-function tab(which) {
-  for (const w of ['doubts', 'players']) {
-    $('t-' + w).setAttribute('aria-selected', String(w === which));
-    $('v-' + w).hidden = w !== which;
-  }
-}
-$('t-doubts').addEventListener('click', () => tab('doubts'));
-$('t-players').addEventListener('click', () => tab('players'));
-
-function warn(msg) { $('warn').textContent = msg; $('warn').hidden = false; }
-
-async function load() {
-  try {
-    const r = await fetch('data.json');
-    data = await r.json();
-  } catch (e) {
-    $('lead').textContent = 'No s\'han pogut carregar les dades.';
-    return;
-  }
-  const ds = data.doubts.filter(d => d.doubt).length;
-  $('lead').textContent = 'Tram de ' + mmss(data.start_s) + ' a ' + mmss(data.start_s + 60) + ' del vídeo de prova, només el nostre equip. ' + ds + ' unions tenen un company a prop i necessiten una ullada.';
-  renderPlayers(); stats();
-  for (const o of document.querySelectorAll('.speed button')) o.classList.toggle('on', Number(o.dataset.s) === speed);
-  const first = doubtList().findIndex(x => !answers[x.id]);
-  show(first < 0 ? 0 : first);
-  connect();
-}
-
 async function connect() {
   const timer = setTimeout(() => { if (!db) warn('Encara no es pot desar: les respostes no es guardaran fins que es connecti.'); }, 10000);
-  try {
-    db = await window.claude.use('db');
-  } catch (e) { db = null; }
+  try { db = await window.claude.use('db'); } catch (e) { db = null; }
   clearTimeout(timer);
-  if (!db) { warn('Aquesta vista no pot desar respostes. Obre la pàgina a claude.ai amb la sessió iniciada.'); return; }
+  if (!db) { warn("Aquesta vista no pot desar respostes. Obre la pÃ gina a claude.ai amb la sessiÃ³ iniciada."); return; }
   $('warn').hidden = true;
-  db.collection('doubts').onSnapshot(s => {
-    for (const d of s.docs) answers[d.id] = d.data().answer;
-    renderDoubts(); stats();
-  }, () => warn('No s\'han pogut llegir les respostes desades.'));
+  db.collection('doubts').onSnapshot(s => { for (const d of s.docs) answers[d.id] = d.data().answer; stats(); marks(); }, () => warn("No s'han pogut llegir les respostes desades."));
   db.collection('players').onSnapshot(s => {
     const focused = document.activeElement && document.activeElement.id;
-    for (const d of s.docs) {
-      names[d.id] = d.data().name || '';
-      const inp = $('n' + d.id);
-      if (inp && inp.id !== focused) inp.value = names[d.id];
-    }
-    stats();
-  }, () => warn('No s\'han pogut llegir els noms desats.'));
+    for (const d of s.docs) { names[d.id] = d.data().name || ''; const inp = $('n' + d.id); if (inp && inp.id !== focused) inp.value = names[d.id]; }
+    stats(); draw();
+  }, () => warn("No s'han pogut llegir els noms desats."));
+  db.collection('flags').onSnapshot(s => { flags = s.docs.length; stats(); }, () => {});
 }
 
+async function load() {
+  try { data = await (await fetch('data.json')).json(); }
+  catch (e) { $('lead').textContent = "No s'han pogut carregar les dades."; return; }
+  doubts = data.doubts.filter(d => d.doubt && d.f_start != null).sort((a, b) => a.f_start - b.f_start);
+  $('lead').textContent = 'Tram de ' + mmss(data.start_s) + ' del vÃ­deo de prova, nomÃ©s el nostre equip. El vÃ­deo s\'atura sol als ' + doubts.length + ' moments en quÃ¨ la mÃ quina no estÃ  segura de qui Ã©s qui i et fa zoom al jugador.';
+  vid.src = data.video.file;
+  for (const o of document.querySelectorAll('[data-s]')) o.classList.toggle('on', Number(o.dataset.s) === speed);
+  renderPlayers(); stats(); fit(); tick();
+  connect();
+}
 load();
 }
 </script>
