@@ -92,10 +92,9 @@ for tid, g in src.groupby("track_id"):
             "doubt": bool(near < NEAR_M),
         }
         if item["doubt"]:
-            pick_a = a.iloc[np.unique(np.linspace(max(0, len(a) - 25), len(a) - 1, 2).astype(int))]
-            pick_b = b.iloc[np.unique(np.linspace(0, min(len(b) - 1, 24), 2).astype(int))]
-            item["before"] = [ask(r, f"d{did}_a{i}") for i, r in enumerate(pick_a.itertuples())]
-            item["after"] = [ask(r, f"d{did}_b{i}") for i, r in enumerate(pick_b.itertuples())]
+            # Shown as a short video with context, not still crops: a far
+            # player is 15-20 px tall and only motion tells who he is.
+            item["_clip"] = (int(tid), int(frag[j]), int(frag[j + 1]), int(end.frame), int(start.frame))
         doubts.append(item)
 
 cap = cv2.VideoCapture(args.video)
@@ -119,6 +118,72 @@ for f in sorted(want):
         crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
         ok, jpg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 82])
         images[key] = base64.b64encode(jpg.tobytes()).decode()
+
+import shutil
+import subprocess
+
+PRE_S, POST_S = 3.0, 2.5
+OUT_W, OUT_H = 960, 540
+ORANGE, SKY, WHITE = (26, 122, 255), (232, 179, 79), (235, 235, 235)
+
+
+def write_clip(path: Path, tid: int, fa: int, fb: int, f_end: int, f_start: int) -> dict:
+    """A short video around one join: the player before in orange, after in
+    blue, team-mates in thin white, cropped and enlarged around them."""
+    lo = max(0, f_end - int(PRE_S * fps))
+    hi = f_start + int(POST_S * fps)
+    win = src[src.frame.between(lo, hi)]
+    me = win[win.track_id.eq(tid)]
+    if me.empty:
+        return {}
+    cx = float(((me.x1 + me.x2) / 2).median())
+    cy = float(((me.y1 + me.y2) / 2).median())
+    bh = float((me.y2 - me.y1).median())
+    # About 14 player heights across: enough to see who is around.
+    cw = max(480.0, 14 * bh * 16 / 9)
+    ch = min(cw * 9 / 16, float(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    cw = ch * 16 / 9
+    cap.set(cv2.CAP_PROP_POS_FRAMES, first + lo)
+    ffmpeg = shutil.which("ffmpeg")
+    proc = subprocess.Popen(
+        [ffmpeg, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
+         "-s", f"{OUT_W}x{OUT_H}", "-r", str(fps), "-i", "-", "-c:v", "libx264",
+         "-preset", "veryfast", "-crf", "26", "-pix_fmt", "yuv420p",
+         "-movflags", "+faststart", str(path)],
+        stdin=subprocess.PIPE,
+    )
+    by_frame = {f: g for f, g in win.groupby("frame")}
+    for f in range(lo, hi + 1):
+        ok, im = cap.read()
+        if not ok:
+            break
+        H, W = im.shape[:2]
+        x0 = int(np.clip(cx - cw / 2, 0, max(0, W - cw)))
+        y0 = int(np.clip(cy - ch / 2, 0, max(0, H - ch)))
+        crop = im[y0 : y0 + int(ch), x0 : x0 + int(cw)]
+        sx, sy = OUT_W / crop.shape[1], OUT_H / crop.shape[0]
+        frame = cv2.resize(crop, (OUT_W, OUT_H), interpolation=cv2.INTER_CUBIC)
+        for r in by_frame.get(f, win.iloc[:0]).itertuples():
+            p1 = (int((r.x1 - x0) * sx), int((r.y1 - y0) * sy))
+            p2 = (int((r.x2 - x0) * sx), int((r.y2 - y0) * sy))
+            if r.track_id == tid and r.fragment == fa:
+                cv2.rectangle(frame, p1, p2, ORANGE, 3)
+            elif r.track_id == tid and r.fragment == fb:
+                cv2.rectangle(frame, p1, p2, SKY, 3)
+            else:
+                cv2.rectangle(frame, p1, p2, WHITE, 1)
+        proc.stdin.write(frame.tobytes())
+    proc.stdin.close()
+    proc.wait()
+    return {"clip": path.name, "pause_s": round((f_start - lo) / fps, 2)}
+
+
+clip_dir = args.out.parent / "clips"
+clip_dir.mkdir(parents=True, exist_ok=True)
+for d in doubts:
+    spec = d.pop("_clip", None)
+    if spec:
+        d.update(write_clip(clip_dir / f"{d['id']}.mp4", *spec))
 
 args.out.parent.mkdir(parents=True, exist_ok=True)
 data = {

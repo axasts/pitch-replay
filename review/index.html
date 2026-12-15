@@ -45,7 +45,18 @@ input{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:0 12px;borde
 .saved{font-size:13px;color:var(--muted);min-height:1.4em}
 .filter{display:flex;gap:8px;align-items:center;margin:0 0 14px;font-size:15px}
 .filter input{width:22px;min-height:22px}
-@media(max-width:600px){.imgs img{height:120px}}
+video{width:100%;aspect-ratio:16/9;background:#000;border-radius:8px;display:block}
+.k-or{color:var(--org)}.k-sky{color:var(--sky)}
+.speed{display:flex;gap:6px;align-items:center;font-size:14px;margin-inline-start:auto}
+.speed button{min-height:44px;padding:0 12px}
+.sub{font:600 18px Outfit,Inter,sans-serif;margin:24px 0 8px}
+.queue{display:flex;flex-wrap:wrap;gap:8px}
+.queue button{font:600 15px Inter,sans-serif;min-height:44px;padding:0 12px;border-radius:8px;border:2px solid var(--line);background:var(--soft);color:var(--ink);cursor:pointer}
+.queue button.cur{border-color:var(--org)}
+.queue button.same{background:#2e8b57;color:#fff;border-color:#2e8b57}
+.queue button.other{background:#c0392b;color:#fff;border-color:#c0392b}
+.queue button.unsure{background:var(--line)}
+@media(max-width:600px){.imgs img{height:120px}.speed{margin-inline-start:0}}
 </style>
 </head>
 <body>
@@ -65,9 +76,23 @@ input{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:0 12px;borde
 <main><div class="wrap">
 <div id="warn" class="warn" hidden></div>
 <section id="v-doubts">
-<p class="note">El seguiment ha perdut un jugador i l'ha tornat a trobar amb un company a prop. Mira les imatges d'abans i de després: és la mateixa persona? Tecles: 1 sí, 2 no, 3 no ho sé.</p>
-<label class="filter"><input type="checkbox" id="hide"> Amaga els que ja he respost</label>
-<div id="doubts" class="list"></div>
+<p class="note">El vídeo passa ràpid i s'atura quan el jugador torna a aparèixer. <b class="k-or">Taronja</b>: el jugador abans de perdre'l. <b class="k-sky">Blau</b>: qui la màquina creu que és el mateix. És la mateixa persona? Tecles: 1 sí, 2 no, 3 no ho sé, espai torna a veure.</p>
+<div id="stage" class="card">
+<h2 id="dtitle">–</h2>
+<p class="meta" id="dmeta"></p>
+<video id="vid" muted playsinline preload="auto"></video>
+<div class="acts">
+<button data-a="same">Sí, és el mateix</button>
+<button data-a="other">No, és un altre</button>
+<button data-a="unsure">No ho sé</button>
+<button id="replay">Torna a veure</button>
+<button id="cont">Continua el vídeo</button>
+<span class="speed">Velocitat
+<button data-s="1">1×</button><button data-s="2">2×</button><button data-s="4">4×</button></span>
+</div>
+</div>
+<h3 class="sub">Tots els dubtes</h3>
+<div id="queue" class="queue"></div>
 </section>
 <section id="v-players" hidden>
 <p class="note">Cada fitxa és un jugador tal com l'ha seguit la màquina, amb imatges de diferents moments. Escriu-hi el nom o el dorsal. Si dues fitxes són el mateix jugador, posa'ls el mateix nom.</p>
@@ -95,20 +120,62 @@ function stats() {
   $('sc').textContent = data.doubts.length - ds.length;
 }
 
-function renderDoubts() {
-  const hide = $('hide').checked;
-  const ds = data.doubts.filter(d => d.doubt && !(hide && answers[d.id]));
-  $('doubts').innerHTML = ds.length ? ds.map(d => {
-    const a = answers[d.id];
-    return '<article class="card' + (a ? ' done' : '') + '" data-id="' + esc(d.id) + '">' +
-      '<h2>Minut ' + mmss(d.t_s) + '</h2>' +
-      '<p class="meta">Perdut ' + d.gap_s + ' s · un company a ' + d.nearest_m + ' m' + (names[d.track] ? ' · ' + esc(names[d.track]) : '') + '</p>' +
-      '<div class="pair"><div><h3>Abans</h3><div class="imgs">' + d.before.map(img).join('') + '</div></div>' +
-      '<div><h3>Després</h3><div class="imgs">' + d.after.map(img).join('') + '</div></div></div>' +
-      '<div class="acts">' + Object.keys(LABEL).map(k => '<button data-a="' + k + '" class="' + (a === k ? 'on' : '') + '">' + LABEL[k] + '</button>').join('') + '</div>' +
-      '</article>';
-  }).join('') : '<p class="note">No queda cap dubte per resoldre.</p>';
+let cur = 0, speed = 2, pauseAt = 0, paused = false;
+const doubtList = () => data.doubts.filter(d => d.doubt && d.clip);
+
+function renderQueue() {
+  $('queue').innerHTML = doubtList().map((d, i) =>
+    '<button data-i="' + i + '" class="' + (answers[d.id] || '') + (i === cur ? ' cur' : '') + '">' + mmss(d.t_s) + '</button>').join('');
 }
+
+function show(i) {
+  const ds = doubtList();
+  if (!ds.length) { $('dtitle').textContent = 'No hi ha dubtes'; return; }
+  cur = Math.max(0, Math.min(ds.length - 1, i));
+  const d = ds[cur];
+  $('dtitle').textContent = 'Dubte ' + (cur + 1) + ' de ' + ds.length + ' · minut ' + mmss(d.t_s);
+  $('dmeta').textContent = 'Perdut ' + d.gap_s + ' s · company més proper a ' + d.nearest_m + ' m' +
+    (names[d.track] ? ' · fitxa de ' + names[d.track] : '') + (answers[d.id] ? ' · resposta: ' + LABEL[answers[d.id]] : '');
+  for (const b of document.querySelectorAll('#stage button[data-a]')) b.classList.toggle('on', b.dataset.a === answers[d.id]);
+  pauseAt = d.pause_s; paused = false;
+  const v = $('vid');
+  v.src = 'clips/' + encodeURIComponent(d.clip);
+  v.playbackRate = speed;
+  v.play().catch(() => {});
+  renderQueue();
+}
+
+function replay() {
+  const v = $('vid'); paused = false; v.currentTime = 0; v.playbackRate = speed; v.play().catch(() => {});
+}
+
+$('vid').addEventListener('timeupdate', () => {
+  const v = $('vid');
+  if (!paused && v.currentTime >= pauseAt) { paused = true; v.pause(); v.currentTime = pauseAt; }
+});
+$('vid').addEventListener('loadedmetadata', () => { $('vid').playbackRate = speed; });
+$('replay').addEventListener('click', replay);
+$('cont').addEventListener('click', () => { const v = $('vid'); paused = true; v.playbackRate = 1; v.play().catch(() => {}); });
+for (const b of document.querySelectorAll('.speed button')) b.addEventListener('click', () => {
+  speed = Number(b.dataset.s);
+  for (const o of document.querySelectorAll('.speed button')) o.classList.toggle('on', o === b);
+  $('vid').playbackRate = speed;
+});
+$('queue').addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (b) show(Number(b.dataset.i)); });
+
+function answer(a) {
+  const d = doubtList()[cur];
+  if (!d) return;
+  answers[d.id] = a;
+  save('doubts/' + d.id, { answer: a }).catch(() => warn('No s\'ha pogut desar la resposta.'));
+  stats();
+  const ds = doubtList();
+  let next = ds.findIndex((x, i) => i > cur && !answers[x.id]);
+  if (next < 0) next = ds.findIndex(x => !answers[x.id]);
+  if (next >= 0) show(next); else { show(cur); $('dtitle').textContent = 'Tots els dubtes resolts. Gràcies!'; }
+}
+
+function renderDoubts() { renderQueue(); }
 
 function renderPlayers() {
   $('players').innerHTML = data.players.map(p =>
@@ -129,23 +196,13 @@ function save(path, value) {
   return writing;
 }
 
-$('doubts').addEventListener('click', e => {
-  const b = e.target.closest('button[data-a]');
-  if (!b) return;
-  const id = b.closest('[data-id]').dataset.id;
-  answers[id] = b.dataset.a;
-  save('doubts/' + id, { answer: b.dataset.a }).catch(() => warn('No s\'ha pogut desar la resposta.'));
-  renderDoubts(); stats();
-  const next = document.querySelector('#doubts .card:not(.done)');
-  if (next && $('hide').checked === false) next.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-});
+for (const b of document.querySelectorAll('#stage button[data-a]')) b.addEventListener('click', () => answer(b.dataset.a));
 
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || $('v-doubts').hidden) return;
+  if (e.key === ' ') { e.preventDefault(); replay(); return; }
   const k = { '1': 'same', '2': 'other', '3': 'unsure' }[e.key];
-  if (!k) return;
-  const card = document.querySelector('#doubts .card:not(.done)');
-  if (card) card.querySelector('button[data-a="' + k + '"]').click();
+  if (k) answer(k);
 });
 
 $('players').addEventListener('change', e => {
@@ -160,7 +217,6 @@ $('players').addEventListener('change', e => {
   stats();
 });
 
-$('hide').addEventListener('change', renderDoubts);
 
 function tab(which) {
   for (const w of ['doubts', 'players']) {
@@ -183,7 +239,10 @@ async function load() {
   }
   const ds = data.doubts.filter(d => d.doubt).length;
   $('lead').textContent = 'Tram de ' + mmss(data.start_s) + ' a ' + mmss(data.start_s + 60) + ' del vídeo de prova, només el nostre equip. ' + ds + ' unions tenen un company a prop i necessiten una ullada.';
-  renderDoubts(); renderPlayers(); stats();
+  renderPlayers(); stats();
+  for (const o of document.querySelectorAll('.speed button')) o.classList.toggle('on', Number(o.dataset.s) === speed);
+  const first = doubtList().findIndex(x => !answers[x.id]);
+  show(first < 0 ? 0 : first);
   connect();
 }
 
