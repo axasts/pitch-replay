@@ -110,7 +110,7 @@ def test_boxes_written_and_match_tracks(setup):
     _, p, _, cfg, out = setup
     c = run_extract(p, out, cfg)
     b = pd.read_parquet(out / "boxes.parquet")
-    assert list(b) == ["frame", "track_id", "x1", "y1", "x2", "y2"]
+    assert list(b) == ["frame", "track_id", "x1", "y1", "x2", "y2", "fragment"]
     assert set(b.track_id) == set(c.frames.track_id)
     assert not b.duplicated(["frame", "track_id"]).any()
 

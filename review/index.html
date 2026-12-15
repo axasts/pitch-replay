@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Validar jugadors</title>
+<meta name="claude:search" content="A review page for football tracking: confirm whether two clips of a player are the same person and name each player of the team. Shows image crops before and after each join with yes or no buttons, and player cards with a name field. Similar to a labelling or annotation queue.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8f1fa);--sky:#4fb3e8;--band:light-dark(#4fb3e8,#123250);--bandink:light-dark(#10223a,#e8f1fa);--line:light-dark(#d5e3ee,#24405e);--soft:light-dark(#f2f8fc,#102338);--org:#ff7a1a;--muted:light-dark(#4b5d72,#a9bccf)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--band);color:var(--bandink)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+header .wrap{padding-top:22px;padding-bottom:18px}
+h1{font:600 clamp(32px,5vw,48px)/1.05 Outfit,Inter,sans-serif;margin:0 0 6px}
+header p{margin:0 0 14px;max-width:70ch}
+.stats{display:flex;flex-wrap:wrap;gap:10px 28px}
+.stat b{font:600 30px/1 Outfit,Inter,sans-serif;display:block}
+.stat span{font-size:14px}
+nav{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+nav button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:22px;border:2px solid currentColor;background:transparent;color:inherit;cursor:pointer}
+nav button[aria-selected=true]{background:var(--bandink);color:var(--band)}
+main .wrap{padding-top:20px;padding-bottom:60px}
+.note{font-size:14px;color:var(--muted);margin:0 0 16px}
+.warn{background:var(--org);color:#10223a;padding:10px 14px;border-radius:8px;margin:0 0 16px;font-weight:600}
+.list{display:grid;gap:16px}
+.card{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--soft)}
+.card.done{opacity:.6}
+.card h2{font:600 20px/1.2 Outfit,Inter,sans-serif;margin:0 0 4px}
+.meta{font-size:14px;color:var(--muted);margin:0 0 10px}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.pair h3{font-size:14px;margin:0 0 6px;font-weight:600}
+.imgs{display:flex;gap:6px;overflow-x:auto}
+.imgs img{height:160px;width:auto;border-radius:6px;background:#000;flex:none}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.acts button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:8px;border:2px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.acts button.on{border-color:var(--org);background:var(--org);color:#10223a}
+button:focus-visible,input:focus-visible{outline:3px solid var(--org);outline-offset:2px}
+.players{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+label{font-size:14px;font-weight:600;display:block;margin-top:10px}
+input{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:0 12px;border-radius:8px;border:2px solid var(--line);background:var(--bg);color:var(--ink)}
+.saved{font-size:13px;color:var(--muted);min-height:1.4em}
+.filter{display:flex;gap:8px;align-items:center;margin:0 0 14px;font-size:15px}
+.filter input{width:22px;min-height:22px}
+@media(max-width:600px){.imgs img{height:120px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<h1>Validar jugadors</h1>
+<p id="lead">Carregant les dades…</p>
+<div class="stats">
+<div class="stat"><b id="sd">–</b><span>dubtes resolts</span></div>
+<div class="stat"><b id="sp">–</b><span>jugadors amb nom</span></div>
+<div class="stat"><b id="sc">–</b><span>unions clares (no cal mirar-les)</span></div>
+</div>
+<nav role="tablist">
+<button id="t-doubts" role="tab" aria-selected="true">Dubtes</button>
+<button id="t-players" role="tab" aria-selected="false">Jugadors</button>
+</nav>
+</div></header>
+<main><div class="wrap">
+<div id="warn" class="warn" hidden></div>
+<section id="v-doubts">
+<p class="note">El seguiment ha perdut un jugador i l'ha tornat a trobar amb un company a prop. Mira les imatges d'abans i de després: és la mateixa persona? Tecles: 1 sí, 2 no, 3 no ho sé.</p>
+<label class="filter"><input type="checkbox" id="hide"> Amaga els que ja he respost</label>
+<div id="doubts" class="list"></div>
+</section>
+<section id="v-players" hidden>
+<p class="note">Cada fitxa és un jugador tal com l'ha seguit la màquina, amb imatges de diferents moments. Escriu-hi el nom o el dorsal. Si dues fitxes són el mateix jugador, posa'ls el mateix nom.</p>
+<div id="players" class="players"></div>
+</section>
+</div></main>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mmss = t => { const m = Math.floor(t / 60), s = Math.floor(t % 60); return m + ':' + String(s).padStart(2, '0'); };
+let data = null, db = null;
+const answers = {}, names = {};
+const LABEL = { same: 'Sí, és el mateix', other: 'No, és un altre', unsure: 'No ho sé' };
+
+function img(key) {
+  const b = data.images[key];
+  return b ? '<img alt="" src="data:image/jpeg;base64,' + b + '">' : '';
+}
+
+function stats() {
+  const ds = data.doubts.filter(d => d.doubt);
+  $('sd').textContent = ds.filter(d => answers[d.id]).length + ' / ' + ds.length;
+  $('sp').textContent = data.players.filter(p => (names[p.id] || '').trim()).length + ' / ' + data.players.length;
+  $('sc').textContent = data.doubts.length - ds.length;
+}
+
+function renderDoubts() {
+  const hide = $('hide').checked;
+  const ds = data.doubts.filter(d => d.doubt && !(hide && answers[d.id]));
+  $('doubts').innerHTML = ds.length ? ds.map(d => {
+    const a = answers[d.id];
+    return '<article class="card' + (a ? ' done' : '') + '" data-id="' + esc(d.id) + '">' +
+      '<h2>Minut ' + mmss(d.t_s) + '</h2>' +
+      '<p class="meta">Perdut ' + d.gap_s + ' s · un company a ' + d.nearest_m + ' m' + (names[d.track] ? ' · ' + esc(names[d.track]) : '') + '</p>' +
+      '<div class="pair"><div><h3>Abans</h3><div class="imgs">' + d.before.map(img).join('') + '</div></div>' +
+      '<div><h3>Després</h3><div class="imgs">' + d.after.map(img).join('') + '</div></div></div>' +
+      '<div class="acts">' + Object.keys(LABEL).map(k => '<button data-a="' + k + '" class="' + (a === k ? 'on' : '') + '">' + LABEL[k] + '</button>').join('') + '</div>' +
+      '</article>';
+  }).join('') : '<p class="note">No queda cap dubte per resoldre.</p>';
+}
+
+function renderPlayers() {
+  $('players').innerHTML = data.players.map(p =>
+    '<article class="card" data-p="' + p.id + '">' +
+    '<h2>Fitxa ' + p.id + '</h2>' +
+    '<p class="meta">De ' + mmss(p.from_s) + ' a ' + mmss(p.to_s) + '</p>' +
+    '<div class="imgs">' + p.crops.map(img).join('') + '</div>' +
+    '<label for="n' + p.id + '">Nom o dorsal</label>' +
+    '<input id="n' + p.id + '" autocomplete="off" value="' + esc(names[p.id] || '') + '">' +
+    '<div class="saved" id="s' + p.id + '"></div>' +
+    '</article>').join('');
+}
+
+let writing = Promise.resolve();
+function save(path, value) {
+  if (!db) return Promise.reject(new Error('no db'));
+  writing = writing.then(() => db.doc(path).set(Object.assign({ at: new Date().toISOString() }, value)));
+  return writing;
+}
+
+$('doubts').addEventListener('click', e => {
+  const b = e.target.closest('button[data-a]');
+  if (!b) return;
+  const id = b.closest('[data-id]').dataset.id;
+  answers[id] = b.dataset.a;
+  save('doubts/' + id, { answer: b.dataset.a }).catch(() => warn('No s\'ha pogut desar la resposta.'));
+  renderDoubts(); stats();
+  const next = document.querySelector('#doubts .card:not(.done)');
+  if (next && $('hide').checked === false) next.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+});
+
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || $('v-doubts').hidden) return;
+  const k = { '1': 'same', '2': 'other', '3': 'unsure' }[e.key];
+  if (!k) return;
+  const card = document.querySelector('#doubts .card:not(.done)');
+  if (card) card.querySelector('button[data-a="' + k + '"]').click();
+});
+
+$('players').addEventListener('change', e => {
+  const card = e.target.closest('[data-p]');
+  if (!card) return;
+  const id = card.dataset.p;
+  names[id] = e.target.value.trim();
+  $('s' + id).textContent = 'Desant…';
+  save('players/' + id, { name: names[id] })
+    .then(() => { $('s' + id).textContent = 'Desat'; })
+    .catch(() => { $('s' + id).textContent = 'No s\'ha pogut desar'; });
+  stats();
+});
+
+$('hide').addEventListener('change', renderDoubts);
+
+function tab(which) {
+  for (const w of ['doubts', 'players']) {
+    $('t-' + w).setAttribute('aria-selected', String(w === which));
+    $('v-' + w).hidden = w !== which;
+  }
+}
+$('t-doubts').addEventListener('click', () => tab('doubts'));
+$('t-players').addEventListener('click', () => tab('players'));
+
+function warn(msg) { $('warn').textContent = msg; $('warn').hidden = false; }
+
+async function load() {
+  try {
+    const r = await fetch('data.json');
+    data = await r.json();
+  } catch (e) {
+    $('lead').textContent = 'No s\'han pogut carregar les dades.';
+    return;
+  }
+  const ds = data.doubts.filter(d => d.doubt).length;
+  $('lead').textContent = 'Tram de ' + mmss(data.start_s) + ' a ' + mmss(data.start_s + 60) + ' del vídeo de prova, només el nostre equip. ' + ds + ' unions tenen un company a prop i necessiten una ullada.';
+  renderDoubts(); renderPlayers(); stats();
+  connect();
+}
+
+async function connect() {
+  const timer = setTimeout(() => { if (!db) warn('Encara no es pot desar: les respostes no es guardaran fins que es connecti.'); }, 10000);
+  try {
+    db = await window.claude.use('db');
+  } catch (e) { db = null; }
+  clearTimeout(timer);
+  if (!db) { warn('Aquesta vista no pot desar respostes. Obre la pàgina a claude.ai amb la sessió iniciada.'); return; }
+  $('warn').hidden = true;
+  db.collection('doubts').onSnapshot(s => {
+    for (const d of s.docs) answers[d.id] = d.data().answer;
+    renderDoubts(); stats();
+  }, () => warn('No s\'han pogut llegir les respostes desades.'));
+  db.collection('players').onSnapshot(s => {
+    const focused = document.activeElement && document.activeElement.id;
+    for (const d of s.docs) {
+      names[d.id] = d.data().name || '';
+      const inp = $('n' + d.id);
+      if (inp && inp.id !== focused) inp.value = names[d.id];
+    }
+    stats();
+  }, () => warn('No s\'han pogut llegir els noms desats.'));
+}
+
+load();
+}
+</script>
+</body>
+</html>

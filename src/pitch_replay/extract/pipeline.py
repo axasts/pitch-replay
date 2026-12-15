@@ -544,7 +544,12 @@ def run_extract(
                 right_on=["frame", "original_track_id"],
                 suffixes=("_old", ""),
             )
-            boxes = boxes.reindex(columns=["frame", "track_id", "x1", "y1", "x2", "y2"])
+            # ``fragment`` is the tracker's own id before stitching: where it
+            # changes inside one track_id, two fragments were joined, which is
+            # exactly where a person may need to confirm the identity.
+            boxes = boxes.rename(columns={"original_track_id": "fragment"}).reindex(
+                columns=["frame", "track_id", "x1", "y1", "x2", "y2", "fragment"]
+            )
             ball_boxes = []
             for r in ball.itertuples():
                 candidates = dets.loc[dets.frame.eq(r.frame) & dets.cls.eq("ball")]
@@ -563,7 +568,7 @@ def run_extract(
                 if distances.min() > 1e-4:
                     continue
                 b = candidates.iloc[int(np.argmin(distances))]
-                ball_boxes.append((r.frame, 0, b.x1, b.y1, b.x2, b.y2))
+                ball_boxes.append((r.frame, 0, b.x1, b.y1, b.x2, b.y2, 0))
             if ball_boxes:
                 boxes = pd.concat(
                     [boxes, pd.DataFrame(ball_boxes, columns=boxes.columns)],
@@ -571,6 +576,7 @@ def run_extract(
                 )
             boxes["frame"] = boxes.frame.astype("int32")
             boxes["track_id"] = boxes.track_id.astype("int32")
+            boxes["fragment"] = boxes.fragment.astype("int32")
             boxes.sort_values(["frame", "track_id"]).to_parquet(
                 staging / "boxes.parquet", index=False
             )
