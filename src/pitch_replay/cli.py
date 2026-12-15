@@ -44,6 +44,15 @@ def _parser():
     importer.add_argument("--start", type=float, default=0.0)
     importer.add_argument("--end", type=float, default=60.0)
     importer.add_argument("-o", type=Path, required=True)
+    review = sub.add_parser(
+        "review", help="validate who is who in our team, on this computer, while watching the match"
+    )
+    review.add_argument("folder", type=Path, help="an extracted folder")
+    review.add_argument("--video", type=Path, help="original match video (default: the one it was extracted from)")
+    review.add_argument("--team", default="home")
+    review.add_argument("--port", type=int, default=8765)
+    review.add_argument("--rebuild", action="store_true", help="recompute the review data")
+    review.add_argument("--no-browser", action="store_true")
     for command in ("view", "stats", "render", "audit"):
         p = sub.add_parser(command)
         p.add_argument("folder", type=Path)
@@ -121,6 +130,27 @@ def _parser():
             p.add_argument("--no-cache", action="store_true")
             p.add_argument("--home-attacks", choices=["left", "right"])
     return parser
+
+
+def _review_command(args):
+    from .review.build import build_review
+    from .review.server import serve
+
+    folder = args.folder
+    meta = json.loads((folder / "match.json").read_text())
+    video = args.video or (Path(meta["source_video"]) if meta.get("source_video") else None)
+    if video is None or not Path(video).exists():
+        raise SystemExit("No trobo el vídeo original: passa'l amb --video")
+    start_s = float(meta.get("video_start_s") or 0.0)
+    data_path = folder / "review" / "data.json"
+    stale = not data_path.exists() or data_path.stat().st_mtime < (folder / "frames.parquet").stat().st_mtime
+    if args.rebuild or stale:
+        print("Preparant la revisió…")
+        data = build_review(folder, Path(video), start_s, args.team)
+        data_path.parent.mkdir(parents=True, exist_ok=True)
+        data_path.write_text(json.dumps(data), encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
+    serve(data_path, Path(video), folder / "review" / "answers.json", args.port, not args.no_browser)
 
 
 def _extract_command(args):
@@ -255,6 +285,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.command in ("calibrate", "extract", "calibrate-fixed", "label-roles"):
             _extract_command(args)
+        elif args.command == "review":
+            _review_command(args)
         else:
             dimensions = (
                 _size(args.size or ("3840x1080" if args.side_by_side else "1920x1080"))

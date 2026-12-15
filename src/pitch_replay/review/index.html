@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Validar jugadors</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1726);--ink:light-dark(#10223a,#e8f1fa);--sky:#4fb3e8;--band:light-dark(#4fb3e8,#123250);--bandink:light-dark(#10223a,#e8f1fa);--line:light-dark(#d5e3ee,#24405e);--soft:light-dark(#f2f8fc,#102338);--org:#ff7a1a;--muted:light-dark(#4b5d72,#a9bccf)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'Segoe UI',system-ui,sans-serif;overflow-x:clip}
+header{background:var(--band);color:var(--bandink)}
+.wrap{max-width:1600px;margin:0 auto;padding:0 16px}
+header .wrap{padding-top:18px;padding-bottom:14px;display:flex;flex-wrap:wrap;gap:12px 28px;align-items:end}
+h1{font:600 clamp(28px,4vw,44px)/1.05 Outfit,Inter,sans-serif;margin:0;flex:1 1 280px}
+.stats{display:flex;flex-wrap:wrap;gap:8px 24px}
+.stat b{font:600 26px/1 Outfit,Inter,sans-serif;display:block}
+.stat span{font-size:14px}
+nav{display:flex;gap:8px;flex-wrap:wrap}
+nav button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:22px;border:2px solid currentColor;background:transparent;color:inherit;cursor:pointer}
+nav button[aria-selected=true]{background:var(--bandink);color:var(--band)}
+main .wrap{padding-top:16px;padding-bottom:60px}
+.note{font-size:14px;color:var(--muted);margin:0 0 12px;max-width:90ch}
+.warn{background:var(--org);color:#10223a;padding:10px 14px;border-radius:8px;margin:0 0 12px;font-weight:600}
+.view{position:relative;overflow:hidden;background:#000;border-radius:10px;touch-action:none;cursor:grab}
+.view.drag{cursor:grabbing}
+.layer{position:absolute;left:0;top:0;transform-origin:0 0}
+.layer video,.layer canvas{position:absolute;left:0;top:0;width:100%;height:100%}
+.ask{background:var(--soft);color:var(--ink);border:2px solid var(--org);border-radius:12px;padding:12px 14px;margin-top:10px}
+.ask h2{font:600 20px/1.2 Outfit,Inter,sans-serif;margin:0 0 4px}
+.ask p{margin:0 0 10px;font-size:14px;color:var(--muted)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button.b{font:600 16px Inter,sans-serif;min-height:44px;padding:0 14px;border-radius:8px;border:2px solid var(--line);background:var(--soft);color:var(--ink);cursor:pointer}
+button.b.on{border-color:var(--org);background:var(--org);color:#10223a}
+button.b.yes{background:#2e8b57;border-color:#2e8b57;color:#fff}
+button.b.no{background:#c0392b;border-color:#c0392b;color:#fff}
+button:focus-visible,input:focus-visible{outline:3px solid var(--org);outline-offset:2px}
+.bar{margin-top:10px}
+.time{font:600 16px Inter,sans-serif;font-variant-numeric:tabular-nums;min-width:7.5em}
+.scrub{position:relative;flex:1 1 300px;height:44px;display:flex;align-items:center}
+.scrub input{width:100%;margin:0}
+.marks{position:absolute;left:0;right:0;top:4px;height:8px;pointer-events:none}
+.marks i{position:absolute;width:4px;height:8px;margin-left:-2px;border-radius:2px;background:var(--org)}
+.marks i.same{background:#2e8b57}.marks i.other{background:#c0392b}.marks i.unsure{background:var(--muted)}
+.k-or{color:var(--org)}.k-sky{color:var(--sky)}
+.players{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.card{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--soft)}
+.card h2{font:600 20px/1.2 Outfit,Inter,sans-serif;margin:0 0 4px}
+.meta{font-size:14px;color:var(--muted);margin:0 0 10px}
+.imgs{display:flex;gap:6px;overflow-x:auto}
+.imgs img{height:160px;width:auto;border-radius:6px;background:#000;flex:none}
+label{font-size:14px;font-weight:600;display:block;margin-top:10px}
+input[type=text]{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:0 12px;border-radius:8px;border:2px solid var(--line);background:var(--bg);color:var(--ink)}
+.saved{font-size:13px;color:var(--muted);min-height:1.4em}
+@media(max-width:600px){.imgs img{height:120px}.ask{position:static;transform:none;width:auto;margin-top:8px;box-shadow:none;border:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<h1>Validar jugadors</h1>
+<div class="stats">
+<div class="stat"><b id="sd">–</b><span>dubtes resolts</span></div>
+<div class="stat"><b id="sp">–</b><span>jugadors amb nom</span></div>
+<div class="stat"><b id="sf">0</b><span>errors marcats</span></div>
+</div>
+<nav role="tablist">
+<button id="t-review" role="tab" aria-selected="true">Revisió</button>
+<button id="t-players" role="tab" aria-selected="false">Jugadors</button>
+</nav>
+</div></header>
+<main><div class="wrap">
+<div id="warn" class="warn" hidden></div>
+<section id="v-review">
+<p class="note" id="lead">Carregant el vídeo…</p>
+<div class="view" id="view">
+<div class="layer" id="layer"><video id="vid" muted playsinline preload="auto"></video><canvas id="cv"></canvas></div>
+</div>
+<div class="ask" id="ask" hidden>
+<h2 id="qtitle">Qui és?</h2>
+<p>El jugador en <b class="k-or">taronja</b> s'ha perdut aquí. El <b class="k-sky">blau</b> és qui la màquina creu que és ell. És la mateixa persona?</p>
+<div class="row">
+<button class="b yes" data-a="same">Sí, és ell (1)</button>
+<button class="b no" data-a="other">No, és un altre (2)</button>
+<button class="b" data-a="unsure">No ho sé (3)</button>
+<button class="b" id="back">Torna a veure (R)</button>
+</div>
+</div>
+<div class="row bar">
+<button class="b" id="play">Reprodueix</button>
+<span class="time" id="time">0:00</span>
+<div class="scrub"><div class="marks" id="marks"></div><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Posició del vídeo"></div>
+<button class="b" data-s="1">1×</button><button class="b" data-s="2">2×</button><button class="b" data-s="4">4×</button>
+<button class="b" id="zin">Zoom +</button><button class="b" id="zout">Zoom −</button>
+<button class="b" id="flag">Aquí hi ha un error (E)</button>
+</div>
+<p class="note">Espai: reproduir o pausar. Roda del ratolí o doble clic: zoom on apuntes; arrossega per moure't. "Aquí hi ha un error" apunta el moment perquè el revisi.</p>
+</section>
+<section id="v-players" hidden>
+<p class="note">Cada fitxa és un jugador tal com l'ha seguit la màquina. Escriu-hi el nom o el dorsal i sortirà damunt del jugador al vídeo. Si dues fitxes són el mateix jugador, posa'ls el mateix nom.</p>
+<div id="players" class="players"></div>
+</section>
+</div></main>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mmss = t => { const m = Math.floor(t / 60), s = Math.floor(t % 60); return m + ':' + String(s).padStart(2, '0'); };
+let data = null, db = null, doubts = [], speed = 2, active = null, flags = 0;
+const answers = {}, names = {};
+const vid = $('vid'), cv = $('cv'), ctx = cv.getContext('2d'), view = $('view'), layer = $('layer');
+let zoom = 1, panX = 0, panY = 0;
+
+function warn(msg) { $('warn').textContent = msg; $('warn').hidden = false; }
+
+function stats() {
+  $('sd').textContent = doubts.filter(d => answers[d.id]).length + ' / ' + doubts.length;
+  $('sp').textContent = data.players.filter(p => (names[p.id] || '').trim()).length + ' / ' + data.players.length;
+  $('sf').textContent = flags;
+}
+
+function marks() {
+  const dur = data.n_frames / data.fps;
+  $('marks').innerHTML = doubts.map(d => '<i class="' + (answers[d.id] || '') + '" style="left:' + (d.f_start / data.fps / dur * 100) + '%"></i>').join('');
+}
+
+/* ---------- layout & zoom ---------- */
+function fit() {
+  const w = view.clientWidth, h = w * data.video.height / data.video.width;
+  view.style.height = h + 'px';
+  layer.style.width = w + 'px'; layer.style.height = h + 'px';
+  cv.width = Math.round(w * devicePixelRatio * Math.min(zoom, 3));
+  cv.height = Math.round(h * devicePixelRatio * Math.min(zoom, 3));
+  clampPan(); applyZoom(); draw();
+}
+function clampPan() {
+  const w = view.clientWidth, h = view.clientHeight;
+  panX = Math.min(0, Math.max(w - w * zoom, panX));
+  panY = Math.min(0, Math.max(h - h * zoom, panY));
+}
+function applyZoom() { layer.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + zoom + ')'; }
+function zoomAt(f, cx, cy) {
+  const nz = Math.max(1, Math.min(8, zoom * f));
+  panX = cx - (cx - panX) * nz / zoom; panY = cy - (cy - panY) * nz / zoom; zoom = nz;
+  fit();
+}
+view.addEventListener('wheel', e => { e.preventDefault(); const r = view.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+view.addEventListener('dblclick', e => { const r = view.getBoundingClientRect(); zoomAt(zoom < 2 ? 3 : 1 / zoom, e.clientX - r.left, e.clientY - r.top); });
+let dragFrom = null;
+view.addEventListener('pointerdown', e => { if (e.target.closest('.ask')) return; dragFrom = [e.clientX - panX, e.clientY - panY]; view.classList.add('drag'); view.setPointerCapture(e.pointerId); });
+view.addEventListener('pointermove', e => { if (!dragFrom) return; panX = e.clientX - dragFrom[0]; panY = e.clientY - dragFrom[1]; clampPan(); applyZoom(); });
+view.addEventListener('pointerup', () => { dragFrom = null; view.classList.remove('drag'); });
+$('zin').addEventListener('click', () => zoomAt(1.5, view.clientWidth / 2, view.clientHeight / 2));
+$('zout').addEventListener('click', () => zoomAt(1 / 1.5, view.clientWidth / 2, view.clientHeight / 2));
+new ResizeObserver(() => data && fit()).observe(view);
+
+/* ---------- drawing ---------- */
+const frameNow = () => Math.round((vid.currentTime - data.start_s) * data.fps);
+const atFrame = f => data.start_s + f / data.fps;
+function draw() {
+  if (!data) return;
+  const f = frameNow();
+  const k = cv.width / data.video.width;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.font = '600 ' + Math.max(11, 13 * k * 1.5) + 'px Inter, sans-serif';
+  ctx.textBaseline = 'bottom';
+  const boxes = data.boxes[String(f)] || [];
+  for (const [tid, frag, x1, y1, x2, y2] of boxes) {
+    let col = '#ffffff', lw = 1.5;
+    if (active && tid === active.track && frag === active.frag_b) { col = '#4fb3e8'; lw = 4; }
+    ctx.strokeStyle = col; ctx.lineWidth = lw * Math.max(1, k);
+    ctx.strokeRect(x1 * k, y1 * k, (x2 - x1) * k, (y2 - y1) * k);
+    const label = names[tid] || '';
+    if (label) {
+      const tw = ctx.measureText(label).width + 6;
+      ctx.fillStyle = '#10223acc'; ctx.fillRect(x1 * k, y1 * k - 18 * Math.max(1, k * 1.2), tw, 18 * Math.max(1, k * 1.2));
+      ctx.fillStyle = '#fff'; ctx.fillText(label, x1 * k + 3, y1 * k - 2);
+    }
+  }
+  if (active && active.box_a) {
+    const [x1, y1, x2, y2] = active.box_a;
+    ctx.setLineDash([8, 6]); ctx.strokeStyle = '#ff7a1a'; ctx.lineWidth = 4 * Math.max(1, k);
+    ctx.strokeRect(x1 * k, y1 * k, (x2 - x1) * k, (y2 - y1) * k); ctx.setLineDash([]);
+  }
+}
+
+/* ---------- playback & doubts ---------- */
+let passed = new Set();
+function tick() {
+  if (data && !vid.paused) {
+    const f = frameNow();
+    const d = doubts.find(d => !answers[d.id] && !passed.has(d.id) && f >= d.f_start && f < d.f_start + data.fps);
+    if (d) stopAt(d);
+    $('time').textContent = mmss(vid.currentTime);
+    if (!seeking) $('seek').value = Math.round(frameNow() / data.n_frames * 1000);
+    if (frameNow() >= data.n_frames) pause();
+  }
+  draw();
+  requestAnimationFrame(tick);
+}
+function stopAt(d) {
+  active = d; vid.pause(); vid.currentTime = atFrame(d.f_start) + 0.001;
+  $('qtitle').textContent = 'Dubte ' + (doubts.indexOf(d) + 1) + ' de ' + doubts.length + (names[d.track] ? ' · ' + names[d.track] : '');
+  for (const b of document.querySelectorAll('#ask [data-a]')) b.classList.toggle('on', b.dataset.a === answers[d.id]);
+  $('ask').hidden = false; $('play').textContent = 'Reprodueix';
+  // Zoom in on the doubt so a far player is big enough to judge.
+  if (d.box_a) {
+    const w = view.clientWidth, s = w / data.video.width;
+    const cx = (d.box_a[0] + d.box_a[2]) / 2 * s, cy = (d.box_a[1] + d.box_a[3]) / 2 * s;
+    zoom = 1; panX = 0; panY = 0;
+    const target = Math.min(6, Math.max(2, 120 / ((d.box_a[3] - d.box_a[1]) * s)));
+    zoom = target; panX = w / 2 - cx * zoom; panY = view.clientHeight / 2 - cy * zoom; fit();
+  }
+  draw();
+}
+function answer(a) {
+  if (!active) return;
+  const d = active;
+  answers[d.id] = a; passed.add(d.id);
+  save('doubts/' + d.id, { answer: a }).catch(() => warn("No s'ha pogut desar la resposta."));
+  active = null; $('ask').hidden = true; stats(); marks();
+  zoom = 1; panX = 0; panY = 0; fit();
+  play();
+}
+function play() { vid.playbackRate = speed; vid.play().then(() => { $('play').textContent = 'Pausa'; }).catch(() => {}); }
+function pause() { vid.pause(); $('play').textContent = 'Reprodueix'; }
+$('play').addEventListener('click', () => {
+  if (active) { passed.add(active.id); active = null; $('ask').hidden = true; }
+  vid.paused ? play() : pause();
+});
+$('back').addEventListener('click', () => {
+  if (!active) return;
+  const d = active; $('ask').hidden = true; active = null;
+  vid.currentTime = Math.max(data.start_s, atFrame(d.f_end) - 3);
+  vid.playbackRate = 1; vid.play().catch(() => {});
+  zoom = 1; panX = 0; panY = 0; fit();
+});
+for (const b of document.querySelectorAll('#ask [data-a]')) b.addEventListener('click', () => answer(b.dataset.a));
+for (const b of document.querySelectorAll('[data-s]')) b.addEventListener('click', () => {
+  speed = Number(b.dataset.s); if (!vid.paused) vid.playbackRate = speed;
+  for (const o of document.querySelectorAll('[data-s]')) o.classList.toggle('on', o === b);
+});
+let seeking = false;
+$('seek').addEventListener('input', () => {
+  seeking = true; vid.currentTime = atFrame($('seek').value / 1000 * data.n_frames);
+  // Seeking past a doubt keeps it asking next time it is played through.
+  passed = new Set(); active = null; $('ask').hidden = true;
+  $('time').textContent = mmss(vid.currentTime);
+});
+$('seek').addEventListener('change', () => { seeking = false; });
+vid.addEventListener('seeked', draw);
+vid.addEventListener('loadedmetadata', marks);
+vid.addEventListener('ended', () => { $('play').textContent = 'Reprodueix'; });
+$('flag').addEventListener('click', flag);
+function flag() {
+  const t = Math.round(vid.currentTime * 10) / 10;
+  flags++; stats();
+  save('flags/f' + Date.now(), { t_s: t, frame: frameNow() }).catch(() => warn("No s'ha pogut desar la marca."));
+  $('flag').textContent = 'Marcat a ' + mmss(t); setTimeout(() => { $('flag').textContent = 'Aquí hi ha un error (E)'; }, 1500);
+}
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
+  if ($('v-review').hidden) return;
+  if (e.key === ' ') { e.preventDefault(); $('play').click(); return; }
+  if (active) {
+    const a = { '1': 'same', '2': 'other', '3': 'unsure' }[e.key];
+    if (a) answer(a); else if (e.key === 'r' || e.key === 'R') $('back').click();
+    return;
+  }
+  if (e.key === 'e' || e.key === 'E') flag();
+});
+
+/* ---------- players ---------- */
+function img(key) { const b = data.images[key]; return b ? '<img alt="" src="data:image/jpeg;base64,' + b + '">' : ''; }
+function renderPlayers() {
+  $('players').innerHTML = data.players.map(p =>
+    '<article class="card" data-p="' + p.id + '">' +
+    '<h2>Fitxa ' + p.id + '</h2>' +
+    '<p class="meta">De ' + mmss(p.from_s) + ' a ' + mmss(p.to_s) + '</p>' +
+    '<div class="imgs">' + p.crops.map(img).join('') + '</div>' +
+    '<label for="n' + p.id + '">Nom o dorsal</label>' +
+    '<input type="text" id="n' + p.id + '" autocomplete="off" value="' + esc(names[p.id] || '') + '">' +
+    '<div class="saved" id="s' + p.id + '"></div></article>').join('');
+}
+$('players').addEventListener('change', e => {
+  const card = e.target.closest('[data-p]'); if (!card) return;
+  const id = card.dataset.p; names[id] = e.target.value.trim();
+  $('s' + id).textContent = 'Desant…';
+  save('players/' + id, { name: names[id] }).then(() => { $('s' + id).textContent = 'Desat'; }).catch(() => { $('s' + id).textContent = "No s'ha pogut desar"; });
+  stats();
+});
+function tab(which) {
+  for (const w of ['review', 'players']) { $('t-' + w).setAttribute('aria-selected', String(w === which)); $('v-' + w).hidden = w !== which; }
+  if (which !== 'review') pause();
+}
+$('t-review').addEventListener('click', () => tab('review'));
+$('t-players').addEventListener('click', () => tab('players'));
+
+/* ---------- storage: this computer ---------- */
+let writing = Promise.resolve();
+function save(path, value) {
+  const [kind, id] = path.split('/');
+  writing = writing.then(() => fetch('/api/answers', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, id, value: kind === 'doubts' ? value.answer : kind === 'players' ? value.name : value }) })
+    .then(r => { if (!r.ok) throw new Error(r.status); }));
+  return writing;
+}
+async function connect() {
+  try {
+    const a = await (await fetch('/api/answers')).json();
+    for (const [k, v] of Object.entries(a.doubts || {})) answers[k] = v;
+    for (const [k, v] of Object.entries(a.players || {})) { names[k] = v; const inp = $('n' + k); if (inp) inp.value = v; }
+    flags = Object.keys(a.flags || {}).length;
+    stats(); marks(); draw();
+  } catch (e) { warn("No s'han pogut llegir les respostes desades."); }
+}
+
+async function load() {
+  try { data = await (await fetch('data.json')).json(); }
+  catch (e) { $('lead').textContent = "No s'han pogut carregar les dades."; return; }
+  doubts = data.doubts.filter(d => d.doubt && d.f_start != null).sort((a, b) => a.f_start - b.f_start);
+  $('lead').textContent = 'De ' + mmss(data.start_s) + ' a ' + mmss(data.start_s + data.n_frames / data.fps) + ', només el nostre equip. El vídeo s\'atura sol als ' + doubts.length + ' moments en què la màquina no està segura de qui és qui i et fa zoom al jugador.';
+  vid.src = data.video.file; vid.addEventListener('loadedmetadata', () => { if (vid.currentTime < data.start_s) vid.currentTime = data.start_s; }, { once: true });
+  for (const o of document.querySelectorAll('[data-s]')) o.classList.toggle('on', Number(o.dataset.s) === speed);
+  renderPlayers(); stats(); fit(); tick();
+  connect();
+}
+load();
+}
+</script>
+</body>
+</html>

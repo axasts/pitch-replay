@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ca">
 <head>
 <meta charset="utf-8">
@@ -62,28 +62,28 @@ input[type=text]{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:0
 <header><div class="wrap">
 <h1>Validar jugadors</h1>
 <div class="stats">
-<div class="stat"><b id="sd">â€“</b><span>dubtes resolts</span></div>
-<div class="stat"><b id="sp">â€“</b><span>jugadors amb nom</span></div>
+<div class="stat"><b id="sd">–</b><span>dubtes resolts</span></div>
+<div class="stat"><b id="sp">–</b><span>jugadors amb nom</span></div>
 <div class="stat"><b id="sf">0</b><span>errors marcats</span></div>
 </div>
 <nav role="tablist">
-<button id="t-review" role="tab" aria-selected="true">RevisiÃ³</button>
+<button id="t-review" role="tab" aria-selected="true">Revisió</button>
 <button id="t-players" role="tab" aria-selected="false">Jugadors</button>
 </nav>
 </div></header>
 <main><div class="wrap">
 <div id="warn" class="warn" hidden></div>
 <section id="v-review">
-<p class="note" id="lead">Carregant el vÃ­deoâ€¦</p>
+<p class="note" id="lead">Carregant el vídeo…</p>
 <div class="view" id="view">
 <div class="layer" id="layer"><video id="vid" muted playsinline preload="auto"></video><canvas id="cv"></canvas></div>
 <div class="ask" id="ask" hidden>
-<h2 id="qtitle">Qui Ã©s?</h2>
-<p>El jugador en <b class="k-or">taronja</b> s'ha perdut aquÃ­. El <b class="k-sky">blau</b> Ã©s qui la mÃ quina creu que Ã©s ell. Ã‰s la mateixa persona?</p>
+<h2 id="qtitle">Qui és?</h2>
+<p>El jugador en <b class="k-or">taronja</b> s'ha perdut aquí. El <b class="k-sky">blau</b> és qui la màquina creu que és ell. És la mateixa persona?</p>
 <div class="row">
-<button class="b yes" data-a="same">SÃ­, Ã©s ell (1)</button>
-<button class="b no" data-a="other">No, Ã©s un altre (2)</button>
-<button class="b" data-a="unsure">No ho sÃ© (3)</button>
+<button class="b yes" data-a="same">Sí, és ell (1)</button>
+<button class="b no" data-a="other">No, és un altre (2)</button>
+<button class="b" data-a="unsure">No ho sé (3)</button>
 <button class="b" id="back">Torna a veure (R)</button>
 </div>
 </div>
@@ -91,15 +91,15 @@ input[type=text]{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:0
 <div class="row bar">
 <button class="b" id="play">Reprodueix</button>
 <span class="time" id="time">0:00</span>
-<div class="scrub"><div class="marks" id="marks"></div><input type="range" id="seek" min="0" max="1000" value="0" aria-label="PosiciÃ³ del vÃ­deo"></div>
-<button class="b" data-s="1">1Ã—</button><button class="b" data-s="2">2Ã—</button><button class="b" data-s="4">4Ã—</button>
-<button class="b" id="zin">Zoom +</button><button class="b" id="zout">Zoom âˆ’</button>
-<button class="b" id="flag">AquÃ­ hi ha un error (E)</button>
+<div class="scrub"><div class="marks" id="marks"></div><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Posició del vídeo"></div>
+<button class="b" data-s="1">1×</button><button class="b" data-s="2">2×</button><button class="b" data-s="4">4×</button>
+<button class="b" id="zin">Zoom +</button><button class="b" id="zout">Zoom −</button>
+<button class="b" id="flag">Aquí hi ha un error (E)</button>
 </div>
-<p class="note">Espai: reproduir o pausar. Roda del ratolÃ­ o doble clic: zoom on apuntes; arrossega per moure't. "AquÃ­ hi ha un error" apunta el moment perquÃ¨ el revisi.</p>
+<p class="note">Espai: reproduir o pausar. Roda del ratolí o doble clic: zoom on apuntes; arrossega per moure't. "Aquí hi ha un error" apunta el moment perquè el revisi.</p>
 </section>
 <section id="v-players" hidden>
-<p class="note">Cada fitxa Ã©s un jugador tal com l'ha seguit la mÃ quina. Escriu-hi el nom o el dorsal i sortirÃ  damunt del jugador al vÃ­deo. Si dues fitxes sÃ³n el mateix jugador, posa'ls el mateix nom.</p>
+<p class="note">Cada fitxa és un jugador tal com l'ha seguit la màquina. Escriu-hi el nom o el dorsal i sortirà damunt del jugador al vídeo. Si dues fitxes són el mateix jugador, posa'ls el mateix nom.</p>
 <div id="players" class="players"></div>
 </section>
 </div></main>
@@ -200,7 +200,7 @@ function tick() {
 }
 function stopAt(d) {
   active = d; vid.pause(); vid.currentTime = d.f_start / data.fps + 0.001;
-  $('qtitle').textContent = 'Dubte ' + (doubts.indexOf(d) + 1) + ' de ' + doubts.length + (names[d.track] ? ' Â· ' + names[d.track] : '');
+  $('qtitle').textContent = 'Dubte ' + (doubts.indexOf(d) + 1) + ' de ' + doubts.length + (names[d.track] ? ' · ' + names[d.track] : '');
   for (const b of document.querySelectorAll('#ask [data-a]')) b.classList.toggle('on', b.dataset.a === answers[d.id]);
   $('ask').hidden = false; $('play').textContent = 'Reprodueix';
   // Zoom in on the doubt so a far player is big enough to judge.
@@ -256,7 +256,7 @@ function flag() {
   const t = Math.round((vid.currentTime + data.start_s) * 10) / 10;
   flags++; stats();
   save('flags/f' + Date.now(), { t_s: t, frame: frameNow() }).catch(() => warn("No s'ha pogut desar la marca."));
-  $('flag').textContent = 'Marcat a ' + mmss(t); setTimeout(() => { $('flag').textContent = 'AquÃ­ hi ha un error (E)'; }, 1500);
+  $('flag').textContent = 'Marcat a ' + mmss(t); setTimeout(() => { $('flag').textContent = 'Aquí hi ha un error (E)'; }, 1500);
 }
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
@@ -285,7 +285,7 @@ function renderPlayers() {
 $('players').addEventListener('change', e => {
   const card = e.target.closest('[data-p]'); if (!card) return;
   const id = card.dataset.p; names[id] = e.target.value.trim();
-  $('s' + id).textContent = 'Desantâ€¦';
+  $('s' + id).textContent = 'Desant…';
   save('players/' + id, { name: names[id] }).then(() => { $('s' + id).textContent = 'Desat'; }).catch(() => { $('s' + id).textContent = "No s'ha pogut desar"; });
   stats();
 });
@@ -307,7 +307,7 @@ async function connect() {
   const timer = setTimeout(() => { if (!db) warn('Encara no es pot desar: les respostes no es guardaran fins que es connecti.'); }, 10000);
   try { db = await window.claude.use('db'); } catch (e) { db = null; }
   clearTimeout(timer);
-  if (!db) { warn("Aquesta vista no pot desar respostes. Obre la pÃ gina a claude.ai amb la sessiÃ³ iniciada."); return; }
+  if (!db) { warn("Aquesta vista no pot desar respostes. Obre la pàgina a claude.ai amb la sessió iniciada."); return; }
   $('warn').hidden = true;
   db.collection('doubts').onSnapshot(s => { for (const d of s.docs) answers[d.id] = d.data().answer; stats(); marks(); }, () => warn("No s'han pogut llegir les respostes desades."));
   db.collection('players').onSnapshot(s => {
@@ -322,7 +322,7 @@ async function load() {
   try { data = await (await fetch('data.json')).json(); }
   catch (e) { $('lead').textContent = "No s'han pogut carregar les dades."; return; }
   doubts = data.doubts.filter(d => d.doubt && d.f_start != null).sort((a, b) => a.f_start - b.f_start);
-  $('lead').textContent = 'Tram de ' + mmss(data.start_s) + ' del vÃ­deo de prova, nomÃ©s el nostre equip. El vÃ­deo s\'atura sol als ' + doubts.length + ' moments en quÃ¨ la mÃ quina no estÃ  segura de qui Ã©s qui i et fa zoom al jugador.';
+  $('lead').textContent = 'Tram de ' + mmss(data.start_s) + ' del vídeo de prova, només el nostre equip. El vídeo s\'atura sol als ' + doubts.length + ' moments en què la màquina no està segura de qui és qui i et fa zoom al jugador.';
   vid.src = data.video.file;
   for (const o of document.querySelectorAll('[data-s]')) o.classList.toggle('on', Number(o.dataset.s) === speed);
   renderPlayers(); stats(); fit(); tick();
