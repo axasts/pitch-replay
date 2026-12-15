@@ -472,8 +472,9 @@ def run_extract(
         # only censor individual rows after tracks have been accepted.
         pos = pos.loc[
             pos.track_id.isin(roles.track_id)
-            & (pos.x.abs() <= length / 2 + 2)
-            & (pos.y.abs() <= width / 2 + 2)
+            # A player chasing the ball out of play is still counted.
+            & (pos.x.abs() <= length / 2 + 4)
+            & (pos.y.abs() <= width / 2 + 4)
         ].copy()
         stitched = stage("stitching", lambda: stitch_tracks(pos, roles, fps))
         cleaned = stage("clean-up", lambda: clean_tracks(stitched, fps, segments))

@@ -30,6 +30,7 @@ LINESMAN_BAND_M = 8.0
 LINESMAN_Y_SPREAD_M = 3.0
 TEAM_RELAX = 1.6
 STILL_M = 2.0
+OUT_OF_PLAY_M = 3.0
 FORMAT_VERSION = 1
 
 
@@ -157,16 +158,18 @@ def assign_roles_by_examples(
     med = positions.groupby("track_id")[["x", "y"]].median()
     outside = (positions.x.abs() > pitch_length / 2) | (positions.y.abs() > pitch_width / 2)
     fraction = outside.groupby(positions.track_id).mean()
-    # Someone standing still on a line (ball boy at a corner, substitute at
-    # the touchline) is not in play; players on a line move on.
+    # Someone standing still on a line may be a ball boy, but may as well be
+    # a player waiting to take a throw-in or a corner. Keep them; they are
+    # only the first to give way when a team would otherwise have twelve.
     spread = positions.groupby("track_id")[["x", "y"]].agg(lambda v: v.quantile(0.9) - v.quantile(0.1))
     on_edge = (med.x.abs() >= pitch_length / 2 - 1.0) | (med.y.abs() >= pitch_width / 2 - 1.0)
-    still = np.hypot(spread.x, spread.y) < STILL_M
+    idle_on_line = on_edge & (np.hypot(spread.x, spread.y) < STILL_M)
+    # A player chasing the ball out of play stays a player: allow a few
+    # metres beyond the lines, and only drop tracks that live outside.
     allowed = med.index[
-        (med.x.abs() <= pitch_length / 2 + 0.5)
-        & (med.y.abs() <= pitch_width / 2 + 0.5)
+        (med.x.abs() <= pitch_length / 2 + OUT_OF_PLAY_M)
+        & (med.y.abs() <= pitch_width / 2 + OUT_OF_PLAY_M)
         & (fraction <= 0.5)
-        & ~(on_edge & still)
     ]
     result = pd.DataFrame({"track_id": allowed, "role": "unknown"})
     refs, labels = examples.colours()
@@ -265,11 +268,11 @@ def assign_roles_by_examples(
             if pick.any():
                 k = np.flatnonzero(pick)[np.argmax(depth[pick])]
             else:
-                outfield = (role != "unknown") & ~keeper
-                deepest = depth[outfield].max() if outfield.any() else -np.inf
                 # Tracks kept only by the loose referee/team match are still
                 # weak evidence; a washed-out keeper often lands there.
                 loose = (distance > examples.max_distance) & referee_like
+                outfield = (role != "unknown") & ~keeper & ~loose
+                deepest = depth[outfield].max() if outfield.any() else -np.inf
                 candidates = (
                     ((role == "unknown") | loose) & near_goal & (depth > deepest) & (depth > 0)
                 )
@@ -282,7 +285,10 @@ def assign_roles_by_examples(
         # With both keepers placed, other keeper-kit matches are not keepers.
         if len(keeper_ends) == 2:
             role[keeper & (distance > 0)] = "unknown"
-    assigned = pd.DataFrame({"track_id": track_ids, "role": role, "distance": distance})
+    # Idle people on a line lose a headcount contest before anyone in play.
+    idle = idle_on_line.reindex(track_ids).fillna(False).to_numpy(bool)
+    cap_rank = distance + np.where(idle & (distance > 0), 3 * examples.max_distance, 0.0)
+    assigned = pd.DataFrame({"track_id": track_ids, "role": role, "distance": cap_rank})
     # Headcount limits: per frame, keep the best colour matches of each role.
     active = positions.loc[positions.track_id.isin(assigned.track_id), ["frame", "track_id"]]
     active = active.merge(assigned, on="track_id")
@@ -292,13 +298,19 @@ def assign_roles_by_examples(
     for r, cap in caps.items():
         # The one referee is whoever is there all along: a dark-kitted
         # fragment that briefly overlaps him is the one to lose the role.
-        order = ["life", "distance"] if r == "referee" else ["distance"]
-        ascending = [False, True] if r == "referee" else [True]
-        rows = active.loc[active.role.eq(r)].sort_values(order, ascending=ascending)
+        rows = active.loc[active.role.eq(r)]
+        if r == "referee" and len(rows):
+            short = rows.life < 0.5 * rows.life.max()
+            rows = rows.assign(distance=rows.distance + short * 1e6)
+        rows = rows.sort_values("distance")
         over = rows.groupby("frame").cumcount() >= cap
         # A track demoted in most of its frames loses the role entirely.
         share = over.groupby(rows.track_id).mean()
         demote |= set(share.index[share > 0.5])
+        # Someone idle on a line who makes a twelfth even briefly is a ball
+        # boy or a bench member, not a player waiting for a throw-in.
+        idle_ids = set(np.asarray(track_ids)[idle])
+        demote |= {t for t in share.index[share > 0.05] if t in idle_ids}
     assigned.loc[assigned.track_id.isin(demote), "role"] = "unknown"
     result["role"] = result.track_id.map(assigned.set_index("track_id").role).fillna("unknown")
 
