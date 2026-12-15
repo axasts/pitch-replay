@@ -44,9 +44,11 @@ def _parser():
     importer.add_argument("--start", type=float, default=0.0)
     importer.add_argument("--end", type=float, default=60.0)
     importer.add_argument("-o", type=Path, required=True)
-    for command in ("view", "stats", "render"):
+    for command in ("view", "stats", "render", "audit"):
         p = sub.add_parser(command)
         p.add_argument("folder", type=Path)
+        if command == "audit":
+            p.add_argument("--json", type=Path, help="also write the full result as JSON")
         if command in ("view", "render"):
             p.add_argument("--control", action="store_true")
             p.add_argument("--lines", action="store_true")
@@ -267,6 +269,14 @@ def main(argv: list[str] | None = None) -> int:
                         control=args.control, lines=args.lines, labels=args.labels
                     ),
                 )
+            elif args.command == "audit":
+                from .audit import audit, format_report
+
+                result = audit(clip)
+                if args.json:
+                    args.json.write_text(json.dumps(result, indent=2), encoding="utf-8")
+                sys.stdout.reconfigure(encoding="utf-8")
+                print(format_report(result))
             elif args.command == "stats":
                 result = summary(clip)
                 print(json.dumps(result, indent=2, allow_nan=False))

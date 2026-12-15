@@ -9,6 +9,10 @@ from .calibration import grass_mask
 from .video import VideoReader
 
 
+ACHROMATIC_CHROMA = 12.0
+DARK_KIT_L = 35.0
+
+
 def track_colours(
     tracks: pd.DataFrame,
     reader: VideoReader,
@@ -45,11 +49,17 @@ def track_colours(
             crop = image[y1:y2, x1:x2]
             if crop.size == 0:
                 continue
-            keep = grass_mask(crop) == 0
-            if keep.sum() < 2:
-                # Fluorescent keeper kits share the grass hue range.
-                keep = np.ones(crop.shape[:2], bool)
             lab = cv2.cvtColor(crop.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+            if saturated is not None:
+                # The HSV grass mask also swallows cyan and teal kits (it
+                # removed over 90% of a light-blue shirt); the CIELAB green
+                # test below is the grass filter in this mode.
+                keep = np.ones(crop.shape[:2], bool)
+            else:
+                keep = grass_mask(crop) == 0
+                if keep.sum() < 2:
+                    # Fluorescent keeper kits share the grass hue range.
+                    keep = np.ones(crop.shape[:2], bool)
             pixels = lab[keep]
             if saturated is not None:
                 # Grass that slips through the HSV mask (shadow, blur) is
@@ -60,7 +70,12 @@ def track_colours(
                     continue
             if saturated is not None and len(pixels) >= 4:
                 chroma = np.hypot(pixels[:, 1], pixels[:, 2])
-                pixels = pixels[chroma >= np.quantile(chroma, 1 - saturated)]
+                # A black or white kit (referees) is achromatic: its most
+                # colourful pixels are skin, so keep the plain median there.
+                # Pale, washed-out distant players are not: only dark crops.
+                dark = np.median(pixels[:, 0]) < DARK_KIT_L
+                if not (dark and np.median(chroma) < ACHROMATIC_CHROMA):
+                    pixels = pixels[chroma >= np.quantile(chroma, 1 - saturated)]
             samples[tid].append(np.median(pixels, axis=0))
     return pd.DataFrame(
         [(t, *np.median(s, axis=0)) for t, s in samples.items() if s],

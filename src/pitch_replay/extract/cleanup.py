@@ -5,43 +5,79 @@ import pandas as pd
 from ..tracking import Segment
 
 
+def _endpoint(g: pd.DataFrame, fps: float, head: bool) -> np.ndarray:
+    """Median position over the first/last 0.2 s: one noisy box must not decide."""
+    n = max(1, round(0.2 * fps))
+    part = g.iloc[:n] if head else g.iloc[-n:]
+    return part[["x", "y"]].median().to_numpy(dtype=float)
+
+
 def stitch_tracks(
     pos: pd.DataFrame,
     roles: pd.DataFrame,
     fps: float,
-    max_gap_s: float = 1.5,
-    max_speed: float = 9.0,
+    max_gap_s: float = 10.0,
+    max_speed: float = 7.0,
+    slack_m: float = 2.0,
 ) -> pd.DataFrame:
+    """Join track fragments of one person across detector gaps.
+
+    A fragment ending and a later fragment of the same role and segment are
+    candidates when the gap is at most ``max_gap_s`` and the distance could
+    be covered at ``max_speed`` plus ``slack_m`` of measurement error. All
+    ends and starts are matched at once (minimum total cost), so an early
+    greedy choice cannot steal a later fragment's true continuation.
+    """
+    from scipy.optimize import linear_sum_assignment
+
     result = pos.copy()
     if pos.empty:
         return result
     role = roles.set_index("track_id").role.to_dict()
-    tracks = []
+    info = {}
     for tid, g in pos.groupby("track_id"):
         g = g.sort_values("frame")
-        first, last = g.iloc[0], g.iloc[-1]
-        tracks.append((int(first.frame), int(tid), first, last))
-    tracks.sort()
-    ends, remap = {}, {}
-    for start, tid, first, last in tracks:
-        candidates = []
-        for target, endpoint in ends.items():
-            gap = (start - endpoint.frame) / fps
-            if not 0 < gap <= max_gap_s:
+        info[int(tid)] = (
+            int(g.frame.iloc[0]),
+            int(g.frame.iloc[-1]),
+            _endpoint(g, fps, True),
+            _endpoint(g, fps, False),
+            g.segment_id.iloc[0] if "segment_id" in g else 0,
+            role.get(tid, "unknown"),
+        )
+    ids = sorted(info)
+    index = {t: i for i, t in enumerate(ids)}
+    big = 1e9
+    cost = np.full((len(ids), len(ids)), big)
+    for a in ids:
+        a_start, a_end, _, a_tail, a_seg, a_role = info[a]
+        for b in ids:
+            b_start, _, b_head, _, b_seg, b_role = info[b]
+            gap = (b_start - a_end) / fps
+            if not 0 < gap <= max_gap_s or a_role != b_role or a_seg != b_seg:
                 continue
-            if role.get(tid, "unknown") != role.get(target, "unknown"):
+            distance = float(np.linalg.norm(b_head - a_tail))
+            if distance > slack_m + max_speed * gap:
                 continue
-            if first.get("segment_id", 0) != endpoint.get("segment_id", 0):
-                continue
-            distance = np.linalg.norm(
-                first[["x", "y"]].to_numpy(dtype=float)
-                - endpoint[["x", "y"]].to_numpy(dtype=float)
-            )
-            if distance / gap <= max_speed:
-                candidates.append((distance, target))
-        target = min(candidates)[1] if candidates else tid
-        remap[tid] = target
-        ends[target] = last
+            # Prefer near, then soon: a metre costs as much as half a second.
+            cost[index[a], index[b]] = distance + 2.0 * gap
+    if not (cost < big).any():
+        return result
+    rows, cols = linear_sum_assignment(cost)
+    successor = {
+        ids[r]: ids[c] for r, c in zip(rows, cols) if cost[r, c] < big
+    }
+    predecessor = {b: a for a, b in successor.items()}
+    remap = {}
+    for t in ids:
+        if t in predecessor:
+            continue
+        chain, cur = [t], t
+        while cur in successor:
+            cur = successor[cur]
+            chain.append(cur)
+        for c in chain:
+            remap[c] = t
     result["track_id"] = result.track_id.map(remap).astype("int64")
     return result
 

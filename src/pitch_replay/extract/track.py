@@ -20,6 +20,9 @@ def track_people(
         tracker = sv.ByteTrack(
             frame_rate=round(fps),
             track_activation_threshold=0.25,
+            # A longer buffer was tried (3 s) and audited worse: stale
+            # predictions grab the wrong player. Gaps are bridged in pitch
+            # space by stitch_tracks instead.
             lost_track_buffer=round(fps),
             minimum_matching_threshold=0.8,
         )

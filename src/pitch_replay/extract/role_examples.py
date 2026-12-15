@@ -1,4 +1,4 @@
-"""Kit colours labelled by hand: one or more clicked examples per role.
+﻿"""Kit colours labelled by hand: one or more clicked examples per role.
 
 Automatic two-kit clustering breaks down when lighting changes across a wide
 panorama, when goalkeepers, referees, benches and spectators are in shot, or
@@ -13,7 +13,6 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pandas as pd
-from .calibration import grass_mask
 
 # Labelled role -> role in the tracking contract. Linesmen are not tracked.
 ROLE_MAP = {
@@ -25,6 +24,12 @@ ROLE_MAP = {
     "linesman": "unknown",
 }
 ROLE_KEYS = tuple(ROLE_MAP)
+# Assistants stay near a touchline; the far one projects a few metres inside
+# because the panorama's far edge has the largest calibration error.
+LINESMAN_BAND_M = 8.0
+LINESMAN_Y_SPREAD_M = 3.0
+TEAM_RELAX = 1.6
+STILL_M = 2.0
 FORMAT_VERSION = 1
 
 
@@ -77,20 +82,22 @@ def sample_torso(image: np.ndarray, x: float, y: float, radius: int = 4) -> tupl
     crop = image[y0:y1, x0:x1]
     if crop.size == 0:
         return None
-    keep = grass_mask(crop) == 0
-    if keep.sum() < 3:
-        # Fluorescent keeper kits fall inside the grass hue range; the user
-        # clicked the shirt, so trust the patch.
-        keep = np.ones(crop.shape[:2], bool)
+    # No HSV grass mask: it also removes cyan and teal kits. The CIELAB
+    # green test is the grass filter, as in the per-track samples.
     lab = cv2.cvtColor(crop.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
-    pixels = lab[keep]
+    pixels = lab.reshape(-1, 3)
     green = (pixels[:, 1] < -5) & (pixels[:, 2] > 5) & (pixels[:, 2] < 50)
     if (~green).sum() >= 3:
         pixels = pixels[~green]
-    # Same statistic as the per-track samples: the most colourful 30%.
+    # Same statistic as the per-track samples: the most colourful 30%,
+    # except for dark achromatic kits whose most colourful pixels are skin.
     if len(pixels) >= 4:
+        from .teams import ACHROMATIC_CHROMA, DARK_KIT_L
+
         chroma = np.hypot(pixels[:, 1], pixels[:, 2])
-        pixels = pixels[chroma >= np.quantile(chroma, 0.7)]
+        dark = np.median(pixels[:, 0]) < DARK_KIT_L
+        if not (dark and np.median(chroma) < ACHROMATIC_CHROMA):
+            pixels = pixels[chroma >= np.quantile(chroma, 0.7)]
     return tuple(float(v) for v in np.median(pixels, axis=0))
 
 
@@ -101,6 +108,25 @@ LAB_WEIGHTS = np.array([0.5, 1.0, 1.0])
 
 def _distances(features: np.ndarray, refs: np.ndarray) -> np.ndarray:
     return np.linalg.norm((features[:, None] - refs[None]) * LAB_WEIGHTS, axis=2)
+
+
+def _outside_play(positions, track_ids, official, role, share=0.7, margin_m=1.0):
+    """Officials that are beyond every player towards their touchline in most frames."""
+    players = set(track_ids[np.isin(role, ("home", "away")) & ~official])
+    p = positions.loc[positions.track_id.isin(players)]
+    far = p.groupby("frame").y.min()  # most negative = far side
+    near = p.groupby("frame").y.max()
+    out = np.zeros(len(track_ids), bool)
+    for i in np.flatnonzero(official):
+        g = positions.loc[positions.track_id.eq(track_ids[i]), ["frame", "y"]]
+        side = np.sign(g.y.median()) or 1.0
+        bound = (near if side > 0 else far).reindex(g.frame).to_numpy()
+        ok = np.isfinite(bound)
+        if not ok.any():
+            continue
+        beyond = side * (g.y.to_numpy()[ok] - bound[ok]) > -margin_m
+        out[i] = beyond.mean() >= share
+    return out
 
 
 def assign_roles_by_examples(
@@ -131,10 +157,16 @@ def assign_roles_by_examples(
     med = positions.groupby("track_id")[["x", "y"]].median()
     outside = (positions.x.abs() > pitch_length / 2) | (positions.y.abs() > pitch_width / 2)
     fraction = outside.groupby(positions.track_id).mean()
+    # Someone standing still on a line (ball boy at a corner, substitute at
+    # the touchline) is not in play; players on a line move on.
+    spread = positions.groupby("track_id")[["x", "y"]].agg(lambda v: v.quantile(0.9) - v.quantile(0.1))
+    on_edge = (med.x.abs() >= pitch_length / 2 - 1.0) | (med.y.abs() >= pitch_width / 2 - 1.0)
+    still = np.hypot(spread.x, spread.y) < STILL_M
     allowed = med.index[
         (med.x.abs() <= pitch_length / 2 + 0.5)
         & (med.y.abs() <= pitch_width / 2 + 0.5)
         & (fraction <= 0.5)
+        & ~(on_edge & still)
     ]
     result = pd.DataFrame({"track_id": allowed, "role": "unknown"})
     refs, labels = examples.colours()
@@ -172,6 +204,42 @@ def assign_roles_by_examples(
     role = np.array([ROLE_MAP[labels[i]] for i in best], dtype=object)
     keeper = np.array([labels[i].endswith("_goalkeeper") for i in best])
     track_ids = c.track_id.to_numpy()
+    # Referee and assistant referees usually wear the same kit; position
+    # tells them apart. Assistants patrol a touchline, the referee the field.
+    official = np.array([labels[i] in ("referee", "linesman") for i in best])
+    ys = med.loc[track_ids, "y"].to_numpy()
+    # An assistant runs along the line, outside play; the referee near a
+    # touchline is still among the players. (Far-side calibration error makes
+    # absolute y alone unreliable.)
+    outside = _outside_play(positions, track_ids, official, role)
+    on_line = official & outside & (np.abs(ys) >= pitch_width / 2 - LINESMAN_BAND_M)
+    # One assistant per touchline: when two officials near the same line are
+    # on the pitch at once, the one nearer the line is the assistant and the
+    # other is the referee following play out wide.
+    span = positions.groupby("track_id").frame.agg(["min", "max"])
+    lo, hi = span.loc[track_ids, "min"].to_numpy(), span.loc[track_ids, "max"].to_numpy()
+    for i in np.flatnonzero(on_line):
+        for j in np.flatnonzero(on_line):
+            if (
+                i != j
+                and np.sign(ys[i]) == np.sign(ys[j])
+                and lo[i] <= hi[j]
+                and lo[j] <= hi[i]
+                and abs(ys[j]) > abs(ys[i])
+            ):
+                on_line[i] = False
+    role[on_line] = ROLE_MAP["linesman"]
+    role[official & ~on_line] = ROLE_MAP["referee"]
+    # A dark kit is sampled noisily (skin and shadow pull it), so an in-field
+    # official keeps the referee role at a looser colour match.
+    referee_like = official & ~on_line & (distance <= 2 * examples.max_distance)
+    # Distant players are small and washed out; a team kit somewhat beyond
+    # the strict threshold is still that team (the headcount cap below
+    # removes any excess).
+    team_like = np.isin(role, ("home", "away")) & (
+        distance <= TEAM_RELAX * examples.max_distance
+    )
+    referee_like |= team_like
     if keeper.any() and not keeper_ends:
         # Both keepers often wear similar kits: a keeper joins the team whose
         # outfield players are, on average, on his side of the pitch.
@@ -182,7 +250,7 @@ def assign_roles_by_examples(
             for k in np.flatnonzero(keeper):
                 x = med.loc[track_ids[k], "x"]
                 role[k] = min(team_x, key=lambda t: abs(team_x[t] - x))
-    role[distance > examples.max_distance] = "unknown"
+    role[(distance > examples.max_distance) & ~referee_like] = "unknown"
     if keeper_ends:
         # Keepers by the end they guard: colour match there, else the
         # deepest unclaimed track near that goal.
