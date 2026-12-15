@@ -19,6 +19,9 @@ def track_people(
             continue
         tracker = sv.ByteTrack(
             frame_rate=round(fps),
+            # Weak boxes (down to 0.1) were tried in ByteTrack's second pass:
+            # fewer cuts in the tuning minute but duplicates and identity
+            # swaps on held-out clips (validation 19.9 -> 25.6).
             track_activation_threshold=0.25,
             # A longer buffer was tried (3 s) and audited worse: stale
             # predictions grab the wrong player. Gaps are bridged in pitch
