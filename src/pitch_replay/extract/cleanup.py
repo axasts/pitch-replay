@@ -19,8 +19,15 @@ def stitch_tracks(
     max_gap_s: float = 10.0,
     max_speed: float = 7.0,
     slack_m: float = 2.0,
+    appearance: dict | None = None,
+    appearance_weight: float = 10.0,
+    min_similarity: float = 0.5,
 ) -> pd.DataFrame:
     """Join track fragments of one person across detector gaps.
+
+    ``appearance`` maps track ids to unit embedding vectors (see
+    :mod:`.appearance`). When both ends have one, unlike-looking fragments
+    cost more, and pairs below ``min_similarity`` are never joined.
 
     A fragment ending and a later fragment of the same role and segment are
     candidates when the gap is at most ``max_gap_s`` and the distance could
@@ -60,7 +67,13 @@ def stitch_tracks(
             if distance > slack_m + max_speed * gap:
                 continue
             # Prefer near, then soon: a metre costs as much as half a second.
-            cost[index[a], index[b]] = distance + 2.0 * gap
+            c = distance + 2.0 * gap
+            if appearance and a in appearance and b in appearance:
+                sim = float(np.dot(appearance[a], appearance[b]))
+                if sim < min_similarity:
+                    continue
+                c += appearance_weight * (1.0 - sim)
+            cost[index[a], index[b]] = c
     if not (cost < big).any():
         return result
     rows, cols = linear_sum_assignment(cost)

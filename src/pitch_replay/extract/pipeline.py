@@ -476,7 +476,22 @@ def run_extract(
             & (pos.x.abs() <= length / 2 + 4)
             & (pos.y.abs() <= width / 2 + 4)
         ].copy()
-        stitched = stage("stitching", lambda: stitch_tracks(pos, roles, fps))
+        appearance = None
+        if fixed is not None and os.environ.get("PITCH_REPLAY_APPEARANCE") == "1":
+            # Experimental: also compare how fragments look before joining.
+            from .appearance import track_embeddings
+
+            people = tracks.loc[tracks.track_id.isin(pos.track_id)]
+            appearance = stage(
+                "appearance",
+                lambda: track_embeddings(
+                    fixed.boxes_to_source(people.assign(cls=people.get("cls", "person"))),
+                    reader.read_source,
+                ),
+            )
+        stitched = stage(
+            "stitching", lambda: stitch_tracks(pos, roles, fps, appearance=appearance)
+        )
         cleaned = stage("clean-up", lambda: clean_tracks(stitched, fps, segments))
         ball_dets = dets.copy(deep=False)
         ball_dets.attrs.update(pitch_length=length, pitch_width=width)
